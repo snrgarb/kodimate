@@ -109,6 +109,8 @@ class GuideWindow(BaseWindow):
     scheduler = None
 
     def onInit(self):
+        # The window a second Kodimate launch brings forward (issue #77).
+        ipc.publish_current_window()
         if getattr(self, '_initialised', False):
             with self._lock:
                 if self._render_pending:

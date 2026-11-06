@@ -47,3 +47,154 @@ def test_play_sets_properties_on_the_listitem_when_given():
     listitem = xbmc.play_calls[-1][1]
     assert listitem.getProperty('inputstream') == 'inputstream.ffmpegdirect'
     assert listitem.getProperty('inputstream.ffmpegdirect.stream_mode') == 'timeshift'
+
+
+# -- issue #77: Kodimate's own stop vs an external stop / foreign playback ----
+
+class _Clock(object):
+    def __init__(self):
+        self.value = 100.0
+
+    def __call__(self):
+        return self.value
+
+
+class _Target(object):
+    def __init__(self):
+        self.events = []
+
+    def on_av_started(self):
+        self.events.append('av_started')
+
+    def on_error(self):
+        self.events.append('error')
+
+    def on_stopped(self):
+        self.events.append('stopped')
+
+    def on_ended(self):
+        self.events.append('ended')
+
+    def on_external_stop(self, cause='stop'):
+        self.events.append('external:' + cause)
+
+
+def _attached_player(playing_file=''):
+    p = player.KodimatePlayer()
+    p.clock = _Clock()
+    p.getPlayingFile = lambda: playing_file
+    target = _Target()
+    p.attach(target)
+    return p, target
+
+
+def test_stop_kodi_reports_after_kodimate_stopped_an_open_item_is_its_own():
+    p, target = _attached_player()
+    p.play('http://edge.example/1.ts')
+
+    p.stop()
+    p.onPlayBackStopped()
+
+    assert target.events == ['stopped']
+
+
+def test_stop_nobody_in_kodimate_requested_is_external():
+    p, target = _attached_player()
+    p.play('http://edge.example/1.ts')
+    p.onPlayBackStarted()
+    p.onAVStarted()
+
+    p.onPlayBackStopped()  # JSON-RPC Player.Stop
+
+    assert target.events == ['av_started', 'external:stop']
+
+
+def test_kodimate_stop_of_an_already_ended_item_does_not_swallow_a_later_external_stop():
+    # After onPlayBackError the item is gone: Kodimate's stop() is a no-op
+    # for Kodi and no onPlayBackStopped will ever answer it.
+    p, target = _attached_player()
+    p.play('http://edge.example/1.ts')
+    p.onPlayBackError()
+    p.stop()
+    p.play('http://edge.example/1.ts')
+    p.onPlayBackStarted()
+
+    p.onPlayBackStopped()
+
+    assert target.events == ['error', 'external:stop']
+
+
+def test_a_requested_stop_kodi_never_answered_expires():
+    p, target = _attached_player()
+    p.play('http://edge.example/1.ts')
+    p.stop()  # Kodi never answers this one
+    p.play('http://edge.example/1.ts')
+    p.onPlayBackStarted()
+    p.clock.value += player.REQUESTED_STOP_GRACE_SECONDS + 1
+
+    p.onPlayBackStopped()
+
+    assert target.events == ['external:stop']
+
+
+def test_each_requested_stop_answers_only_one_stop_callback():
+    p, target = _attached_player()
+    p.play('http://edge.example/1.ts')
+    p.stop()
+    p.onPlayBackStopped()
+    p.play('http://edge.example/1.ts')
+    p.onPlayBackStarted()
+
+    p.onPlayBackStopped()
+
+    assert target.events == ['stopped', 'external:stop']
+
+
+def test_playback_started_for_kodimates_own_play_is_not_foreign():
+    p, target = _attached_player(playing_file='http://other.example/x.mp4')
+    p.play('http://edge.example/1.ts', headers={'User-Agent': 'UA'})
+
+    p.onPlayBackStarted()
+
+    assert target.events == []
+
+
+def test_playback_started_kodimate_did_not_ask_for_is_foreign():
+    p, target = _attached_player(playing_file='plugin://plugin.video.other/play/1')
+    p.play('http://edge.example/1.ts')
+    p.onPlayBackStarted()
+
+    p.onPlayBackStarted()  # another add-on started playback
+
+    assert target.events == ['external:foreign']
+
+
+def test_repeated_playback_started_for_the_same_kodimate_item_is_not_foreign():
+    p, target = _attached_player(playing_file='http://edge.example/1.ts|User-Agent=UA')
+    p.play('http://edge.example/1.ts', headers={'User-Agent': 'UA'})
+    p.onPlayBackStarted()
+
+    p.onPlayBackStarted()
+
+    assert target.events == []
+
+
+def test_callbacks_with_nothing_attached_are_ignored():
+    p = player.KodimatePlayer()
+    p.onPlayBackStarted()
+    p.onPlayBackStopped()
+
+
+def test_a_late_stop_answer_for_the_previous_item_leaves_the_new_item_tracked():
+    # Kodi can answer Kodimate's stop() after the next play() already began.
+    p, target = _attached_player(playing_file='plugin://plugin.video.other/play/1')
+    p.play('http://edge.example/1.ts')
+    p.stop()
+    p.play('http://edge.example/2.ts')
+    p.onPlayBackStopped()  # answers the stop of 1.ts
+
+    p.onPlayBackStarted()  # 2.ts starting: still expected, not foreign
+    p.stop()  # e.g. 2.ts hit its start timeout
+    p.onPlayBackStopped()
+
+    assert target.events == ['stopped', 'stopped']

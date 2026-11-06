@@ -158,3 +158,117 @@ def test_generation_watcher_stop_ignores_later_notifications():
     window.setProperty('script.kodimate.db_generation', '2')
     watcher.onNotification('script.kodimate', 'Other.refreshed', '{}')
     assert changes == []
+
+
+# -- issue #77: one running Kodimate script (one Playback Session) at a time --
+
+class _Clock(object):
+    def __init__(self, value=1000.0):
+        self.value = value
+
+    def __call__(self):
+        return self.value
+
+
+def test_first_instance_acquires_the_lock():
+    window = FakeWindow()
+    lock = ipc.InstanceLock('a', clock=_Clock(), window=window)
+
+    assert lock.acquire() is True
+    assert window.getProperty('script.kodimate.instance').startswith('a;')
+
+
+def test_second_instance_is_refused_while_the_first_is_alive():
+    window, clock = FakeWindow(), _Clock()
+    ipc.InstanceLock('a', clock=clock, window=window).acquire()
+    clock.value += ipc.INSTANCE_STALE_SECONDS - 1
+
+    second = ipc.InstanceLock('b', clock=clock, window=window)
+
+    assert second.acquire() is False
+    assert window.getProperty('script.kodimate.instance').startswith('a;')
+
+
+def test_a_stale_lock_left_by_a_dead_instance_is_taken_over():
+    window, clock = FakeWindow(), _Clock()
+    ipc.InstanceLock('a', clock=clock, window=window).acquire()
+    clock.value += ipc.INSTANCE_STALE_SECONDS + 1
+
+    assert ipc.InstanceLock('b', clock=clock, window=window).acquire() is True
+
+
+def test_a_garbled_lock_value_is_taken_over():
+    window = FakeWindow()
+    window.setProperty('script.kodimate.instance', 'nonsense')
+
+    assert ipc.InstanceLock('b', clock=_Clock(), window=window).acquire() is True
+
+
+def test_heartbeat_keeps_the_lock_fresh():
+    window, clock = FakeWindow(), _Clock()
+    first = ipc.InstanceLock('a', clock=clock, window=window)
+    first.acquire()
+    clock.value += ipc.INSTANCE_STALE_SECONDS - 1
+    first.heartbeat()
+    clock.value += ipc.INSTANCE_STALE_SECONDS - 1
+
+    assert ipc.InstanceLock('b', clock=clock, window=window).acquire() is False
+
+
+def test_release_frees_the_lock_and_the_front_window():
+    window, clock = FakeWindow(), _Clock()
+    first = ipc.InstanceLock('a', clock=clock, window=window)
+    first.acquire()
+    ipc.publish_front_window(13002, window=window)
+
+    first.release()
+
+    assert window.getProperty('script.kodimate.instance') == ''
+    assert window.getProperty('script.kodimate.front_window') == ''
+    assert ipc.InstanceLock('b', clock=clock, window=window).acquire() is True
+
+
+def test_release_never_frees_a_lock_another_instance_now_holds():
+    window, clock = FakeWindow(), _Clock()
+    first = ipc.InstanceLock('a', clock=clock, window=window)
+    first.acquire()
+    clock.value += ipc.INSTANCE_STALE_SECONDS + 1
+    ipc.InstanceLock('b', clock=clock, window=window).acquire()
+
+    first.heartbeat()
+    first.release()
+
+    assert window.getProperty('script.kodimate.instance').startswith('b;')
+
+
+def test_heartbeat_thread_refreshes_and_is_joined_on_release():
+    window, clock = FakeWindow(), _Clock()
+    lock = ipc.InstanceLock('a', clock=clock, window=window, heartbeat_seconds=0.01)
+    lock.acquire()
+    lock.start_heartbeat()
+    clock.value += 5
+    import time
+    deadline = time.time() + 2
+    while not window.getProperty('script.kodimate.instance').endswith(';1005') and time.time() < deadline:
+        time.sleep(0.01)
+    thread = lock._thread
+
+    lock.release()
+
+    assert window.getProperty('script.kodimate.instance') == ''
+    assert thread is not None and not thread.is_alive()
+
+
+def test_bring_to_front_activates_the_published_window():
+    window, calls = FakeWindow(), []
+    ipc.publish_front_window(13002, window=window)
+
+    assert ipc.bring_to_front(window=window, execute=calls.append) is True
+    assert calls == ['ActivateWindow(13002)']
+
+
+def test_bring_to_front_with_no_published_window_does_nothing():
+    calls = []
+
+    assert ipc.bring_to_front(window=FakeWindow(), execute=calls.append) is False
+    assert calls == []

@@ -1,5 +1,6 @@
 import os
 import sys
+import uuid
 
 _ADDON_PATH = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(_ADDON_PATH, 'resources', 'lib'))
@@ -8,7 +9,7 @@ import xbmc
 import xbmcaddon
 import xbmcvfs
 
-from kodimate import autoplay, db, log, providers
+from kodimate import autoplay, db, ipc, log, providers
 from kodimate.windows.guide import GuideWindow
 from kodimate.windows.playback import PlaybackWindow
 from kodimate.windows.providers import ProvidersWindow
@@ -16,14 +17,42 @@ from kodimate.windows.providers import ProvidersWindow
 
 def run():
     log.log("Kodimate script started")
+    arg = sys.argv[1] if len(sys.argv) > 1 else None
+    if arg == 'providers':
+        # Settings > Manage providers, usually from inside the running
+        # Kodimate: no Playback Session, so no single-instance lock.
+        _run_providers()
+        return
+    instance = ipc.InstanceLock(uuid.uuid4().hex)
+    if not instance.acquire():
+        # One Kodimate script, so one Playback Session, at a time (issue #77).
+        log.log("Kodimate already running: bringing it to the front, no second Playback Session")
+        ipc.bring_to_front()
+        return
+    instance.start_heartbeat()
+    try:
+        _run_main()
+    finally:
+        instance.release()
+
+
+def _open_db():
     addon = xbmcaddon.Addon()
     profile = xbmcvfs.translatePath(addon.getAddonInfo('profile'))
-    conn = db.open_db(os.path.join(profile, 'kodimate.db'))
+    return addon, db.open_db(os.path.join(profile, 'kodimate.db'))
+
+
+def _run_providers():
+    _, conn = _open_db()
     try:
-        arg = sys.argv[1] if len(sys.argv) > 1 else None
-        if arg == 'providers':
-            ProvidersWindow.open(conn=conn)
-            return
+        ProvidersWindow.open(conn=conn)
+    finally:
+        conn.close()
+
+
+def _run_main():
+    addon, conn = _open_db()
+    try:
         if providers.count_enabled(conn) == 0:
             ProvidersWindow.open(conn=conn)
         else:

@@ -37,6 +37,7 @@ class FakePlayer(object):
         self.stop_calls = 0
         self.attached = None
         self.detached = None
+        self.detached_all = []
         self.time = 0
         self.time_raises = False
         self.total_time = 0
@@ -70,6 +71,7 @@ class FakePlayer(object):
 
     def detach(self, session):
         self.detached = session
+        self.detached_all.append(session)
 
 
 class FakeScheduler(object):
@@ -662,7 +664,7 @@ def test_back_hides_bar_then_leaves(tmp_path):
     assert window.player.detached is None
 
     window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))
-    assert window.player.detached is window.session
+    assert window.session in window.player.detached_all
 
 
 def test_back_closes_list_before_bar(tmp_path):
@@ -2911,3 +2913,157 @@ def test_rewind_forward_remote_actions_seek(tmp_path):
     window.onAction(xbmcgui.Action(xbmcgui.ACTION_PLAYER_FORWARD))
     window.scheduler.advance(0.75)
     assert window.player.seek_calls == [40, 50]
+
+
+# -- issue #77: external stop / foreign playback end the session; close and
+# re-init never leave a session or transition running ---------------------
+
+def _zap_pending(conn):
+    provider_id, snapshot = _setup_channel(conn, channel_key='a', name='Alpha')
+    _channel(conn, provider_id, 'b', name='Bravo', position=1)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    window._zap(provider_id, 'b')  # outgoing session aborted, awaiting its stop callback
+    assert window._pending_transition is not None
+    return window
+
+
+def test_external_stop_shows_stopped_and_makes_no_reconnect_attempts(tmp_path):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    window.clock.advance(10)
+    plays_before = len(window.player.plays)
+
+    window.on_external_stop('stop')
+    for _ in range(6):
+        window.clock.advance(10)
+        window.scheduler.advance(10)
+
+    assert window.getProperty('state') == 'stopped'
+    assert window.getProperty('status_text') == ''
+    assert window.getProperty('list_visible') == '0'
+    assert len(window.player.plays) == plays_before
+
+
+def test_ok_after_an_external_stop_starts_a_fresh_session(tmp_path):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    window.on_external_stop('stop')
+    plays_before = len(window.player.plays)
+
+    window.onAction(xbmcgui.Action(xbmcgui.ACTION_SELECT_ITEM))
+
+    assert len(window.player.plays) == plays_before + 1
+    assert window.getProperty('state') == 'connecting'
+
+
+def test_stop_classed_external_while_a_transition_awaits_our_own_stop_runs_the_transition(tmp_path):
+    # The outgoing session was already stopped by Kodimate, so any stop now
+    # is the answer to that stop, whatever the player made of it.
+    conn = _conn(tmp_path)
+    window = _zap_pending(conn)
+    plays_before = len(window.player.plays)
+
+    window.on_external_stop('stop')
+
+    assert len(window.player.plays) == plays_before + 1
+    assert window.getProperty('channel_name') == 'Bravo'
+    assert window.session.state == 'connecting'
+
+
+def test_foreign_playback_cancels_a_pending_transition(tmp_path):
+    conn = _conn(tmp_path)
+    window = _zap_pending(conn)
+    plays_before = len(window.player.plays)
+
+    window.on_external_stop('foreign')
+    window.on_stopped()
+    window.scheduler.advance(3)  # the transition's fallback timer
+
+    assert len(window.player.plays) == plays_before
+    assert window.getProperty('state') == 'stopped'
+
+
+def test_close_aborts_an_alive_session_so_no_reconnects_run_after_it(tmp_path):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    session = window.session
+    session.on_av_started()
+    window.clock.advance(10)
+
+    window.close()
+    session.on_ended()  # a Drop arriving after the window closed
+    window.scheduler.advance(0)
+    window.scheduler.advance(30)
+
+    assert window.player.stop_calls == 1
+    assert len(window.player.plays) == 1
+    assert session.state != 'reconnecting'
+
+
+def test_close_detaches_the_window_from_the_player(tmp_path):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+
+    window.close()
+
+    assert window.player.detached is window
+
+
+def test_close_drops_a_pending_transition(tmp_path):
+    conn = _conn(tmp_path)
+    window = _zap_pending(conn)
+    plays_before = len(window.player.plays)
+
+    window.close()
+    window.on_stopped()  # the outgoing session's stop callback, after close
+    window.scheduler.advance(3)
+
+    assert len(window.player.plays) == plays_before
+
+
+def test_reinit_does_not_start_a_second_session_or_thread(tmp_path):
+    # Kodi re-runs onInit whenever the window is activated again (e.g.
+    # brought back to the front by a second launch).
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    session = window.session
+    thread = window._thread
+    session.on_av_started()
+
+    window.onInit()
+
+    assert window.session is session
+    assert window._thread is thread
+    assert len(window.player.plays) == 1
+    assert session.state == 'playing'
+    window.close()
+
+
+def test_oninit_and_reinit_publish_the_window_to_bring_forward(tmp_path, monkeypatch):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    monkeypatch.setattr(xbmcgui, '_current_window_id', 13003)
+
+    window.onInit()
+    assert xbmcgui.Window(10000).getProperty('script.kodimate.front_window') == '13003'
+
+    xbmcgui.Window(10000).setProperty('script.kodimate.front_window', '13001')
+    window.onInit()
+
+    assert xbmcgui.Window(10000).getProperty('script.kodimate.front_window') == '13003'
+    window.close()
