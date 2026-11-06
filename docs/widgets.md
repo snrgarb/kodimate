@@ -110,3 +110,12 @@ skin edits:
 
 Skins with a widget editor (Arctic Fuse 2/3, Arctic Horizon 2, Nimbus,
 Aeon Nox: SiLVO, Titan Bingie) take the paths above directly.
+
+## Known issue (2026-11-06, HTPC)
+
+A tile whose Channel has an airing Programme carries a resume point (that is
+how skins draw progress), so Kodi answers OK on it with its "Resume from ... /
+Play from beginning" menu. Either choice runs the play route, but Kodi then
+also tries to play the plugin path, logs "is not playable" and may show
+"Playback failed"; while that dialog is up a running Kodimate cannot come to
+the front. Tiles without a Programme (no resume point) play directly.
