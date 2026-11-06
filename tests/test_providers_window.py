@@ -172,3 +172,38 @@ def test_move_back_restores_original_order(tmp_path):
         assert window.getFocusId() == LIST_ID
     finally:
         conn.close()
+
+
+# -- empty strings (Kodi has not loaded strings.po, issue #78) --------------
+
+def test_relative_time_with_empty_strings_does_not_raise(strings_missing):
+    addon = xbmcaddon.Addon()
+    assert providers_window._format_relative_time(addon, ('minutes_ago', 5)) == '5'
+    assert providers_window._format_relative_time(addon, ('hours_ago', 2)) == '2'
+    assert providers_window._format_relative_time(addon, ('days_ago', 3)) == '3'
+    assert providers_window._format_relative_time(addon, None) == ''
+
+
+def test_status_text_with_empty_strings_does_not_raise(tmp_path, strings_missing):
+    conn = _conn(tmp_path)
+    try:
+        window = _window(conn)
+        row = {'id': 1, 'last_error': None, 'last_refresh_at': '2026-01-01T10:00:00Z',
+               'listable_count': 42}
+        assert window._status_text(row, set()).startswith('42 ')
+    finally:
+        conn.close()
+
+
+def test_delete_with_empty_strings_still_asks_with_provider_name(tmp_path, monkeypatch, strings_missing):
+    conn = _conn(tmp_path)
+    try:
+        pid = providers.create_m3u_provider(conn, "One", "http://example.com/one.m3u")
+        window = _window(conn)
+        asked = []
+        monkeypatch.setattr(xbmcgui.Dialog, 'yesno', lambda self, h, m: asked.append(m) or False)
+        window._delete_provider(pid, providers.get_provider(conn, pid))
+        assert asked == ['One']
+        assert providers.get_provider(conn, pid) is not None
+    finally:
+        conn.close()

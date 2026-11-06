@@ -93,6 +93,14 @@ For a local preview of the site, run `scripts/release/build_site.py
   language file needs a full Kodi restart (`Application.Quit` then
   `open -a Kodi`); `UpdateLocalAddons()` is not enough. Symptom: every
   `$ADDON[...]` label and `getLocalizedString()` returns an empty string.
+  Kodi (21 and 22) loads add-on strings only at startup / UI-language change
+  (`CLangInfo::SetLanguage`) and at the end of an install job
+  (`CAddonInstallJob::DoWork`: install from zip, from repository, updates).
+  So `deploy.sh --install`, `link.sh` and any unzip + `UpdateLocalAddons()`
+  leave strings empty (fresh install) or stale (copy-over update) until a
+  restart; the normal user paths are fine. Since issue #78, `default.py`
+  detects this (`kodimate.l10n.strings_loaded`) and shows a hard-coded
+  "please restart Kodi" dialog instead of opening a blank UI.
 - `strings.po` needs a real PO header (Project-Id-Version, Content-Type
   charset=UTF-8, etc.). With only a bare `msgid ""`/`msgstr ""` header,
   `msgfmt -c` reports "PO file header missing or invalid" and Kodi loads no

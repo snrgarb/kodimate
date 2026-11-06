@@ -18,6 +18,11 @@ ACTION_CONTEXT_MENU = 117
 ACTION_PLAYER_PLAYPAUSE = 229
 
 _window_properties = {}
+_current_window_id = 13000
+
+
+def getCurrentWindowId():
+    return _current_window_id
 
 
 class Action(object):

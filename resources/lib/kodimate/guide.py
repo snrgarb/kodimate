@@ -550,6 +550,6 @@ def date_label(at_time, now, today_label, tz=None):
     local_at = utc_to_local(at_time, tz)
     local_now = utc_to_local(now, tz)
     day_month = '%d %s' % (local_at.day, _MONTH_ABBR[local_at.month - 1])
-    if local_at.date() == local_now.date():
+    if local_at.date() == local_now.date() and today_label:
         return '%s, %s' % (today_label, day_month)
     return '%s, %s' % (_WEEKDAY_ABBR[local_at.weekday()], day_month)

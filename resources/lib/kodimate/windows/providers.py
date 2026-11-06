@@ -8,7 +8,7 @@ import xbmc
 import xbmcaddon
 import xbmcgui
 
-from .. import ipc, log, providers
+from .. import ipc, l10n, log, providers
 from .base import BaseWindow
 from .provider_form import ProviderFormWindow
 
@@ -49,10 +49,10 @@ def _format_relative_time(addon, rel):
     if kind == 'just_now':
         return addon.getLocalizedString(_STR_JUST_NOW)
     if kind == 'minutes_ago':
-        return addon.getLocalizedString(_STR_MIN_AGO) % n
+        return l10n.format_localized(addon.getLocalizedString(_STR_MIN_AGO), n)
     if kind == 'hours_ago':
-        return addon.getLocalizedString(_STR_HOURS_AGO) % n
-    return addon.getLocalizedString(_STR_DAYS_AGO) % n
+        return l10n.format_localized(addon.getLocalizedString(_STR_HOURS_AGO), n)
+    return l10n.format_localized(addon.getLocalizedString(_STR_DAYS_AGO), n)
 
 
 class ProvidersWindow(BaseWindow):
@@ -131,7 +131,8 @@ class ProvidersWindow(BaseWindow):
             if expiry:
                 state, date_text = expiry
                 item.setProperty('expiry_state', state)
-                item.setProperty('expiry', self._addon.getLocalizedString(_STR_EXPIRES) % date_text)
+                item.setProperty('expiry', l10n.format_localized(
+                    self._addon.getLocalizedString(_STR_EXPIRES), date_text))
             control.addItem(item)
         if had_focus and rows:
             self.setFocusId(LIST_ID)
@@ -144,9 +145,9 @@ class ProvidersWindow(BaseWindow):
             return providers.error_snippet(row['last_error'])
         if row['last_refresh_at']:
             rel = providers.relative_time(row['last_refresh_at'], datetime.now(timezone.utc))
-            return self._addon.getLocalizedString(_STR_CHANNELS_COUNT) % (
+            return l10n.format_localized(self._addon.getLocalizedString(_STR_CHANNELS_COUNT), (
                 row['listable_count'], _format_relative_time(self._addon, rel)
-            )
+            ))
         return self._addon.getLocalizedString(_STR_NEVER_REFRESHED)
 
     def _selected_provider_id(self):
@@ -280,7 +281,8 @@ class ProvidersWindow(BaseWindow):
 
     def _delete_provider(self, provider_id, row):
         heading = self._addon.getLocalizedString(_STR_DELETE_HEADING)
-        message = self._addon.getLocalizedString(_STR_DELETE_MESSAGE) % row['name']
+        message = l10n.format_localized(
+            self._addon.getLocalizedString(_STR_DELETE_MESSAGE), row['name'])
         if not xbmcgui.Dialog().yesno(heading, message):
             return
         providers.soft_delete_provider(self.conn, provider_id)

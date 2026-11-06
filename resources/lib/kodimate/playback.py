@@ -253,6 +253,13 @@ class PlaybackSession(object):
         self._stop_wait_token = 0
         self._stop_wait_timer = None
 
+    @property
+    def uses_inputstream(self):
+        """True when this session's Attempts play through
+        inputstream.ffmpegdirect: replacing such a stream needs the full
+        stop wait (ADR 0007)."""
+        return self.live_timeshift if self.catchup is None else self.catchup_inputstream
+
     # -- entry point ---------------------------------------------------
 
     def start(self):
@@ -302,9 +309,55 @@ class PlaybackSession(object):
             self._handle_stop_or_error(is_error=True)
 
     def on_stopped(self):
+        """Kodi's onPlayBackStopped for a stop Kodimate itself requested
+        (`KodimatePlayer` tells the two apart; an unrequested one arrives as
+        `on_external_stop`). Its Attempt was already handled when Kodimate
+        stopped it, and the callback can land late -- after the next Attempt
+        began, or while waiting for a Reconnect Attempt -- so it is never a
+        Drop and never a start failure (issue #77)."""
         with self._lock:
-            self.logger.debug('Playback callback: onPlayBackStopped')
-            self._handle_stop_or_error(is_error=False)
+            if self._alive and self._stop_wait is not None:
+                # The answer _stop_wait_poll waits for (ADR 0007).
+                self._stop_wait['callback'] = True
+                self.logger.debug('Playback callback: onPlayBackStopped (requested by Kodimate), stop confirmed')
+                return
+            self.logger.debug('Playback callback: onPlayBackStopped (requested by Kodimate), ignored')
+
+    def on_external_stop(self, cause='stop'):
+        """A stop Kodimate did not ask for (`cause='stop'`: Kodi's own Stop,
+        JSON-RPC `Player.Stop`) or another add-on starting playback
+        (`cause='foreign'`) ends the Playback Session: no Reconnect Attempts
+        (issue #77). The player is left alone -- it is already stopped, or
+        now belongs to someone else."""
+        with self._lock:
+            self.logger.debug('Playback callback: external stop cause={0}'.format(cause))
+            if not self._alive:
+                return
+            wait = self._stop_wait
+            if cause == 'stop' and wait is not None and not wait['callback']:
+                # Kodi sends one onPlayBackStopped per item. While Kodimate
+                # waits out a stream it stopped itself (ADR 0007), the first
+                # one is that stream's teardown even if it came too late for
+                # KodimatePlayer to count it as requested. Any stop after
+                # that is a real external stop and ends the session.
+                wait['callback'] = True
+                self.logger.debug('Playback external stop during stop wait: taken as stop confirmed')
+                return
+            self._cancel_start_timer()
+            self._cancel_reconnect_timer()
+            self._cancel_stall_watchdog()
+            self._cancel_stop_wait()
+            self.logger.log(
+                'Playback session ended: {0} channel={1} provider={2} state={3}'.format(
+                    'foreign playback' if cause == 'foreign' else 'external stop',
+                    self.snapshot['channel_key'], self.snapshot['provider_id'], self.state,
+                )
+            )
+            self._alive = False
+            self._phase = None
+            self.state = 'stopped'
+            self.reason = None
+            self.on_state('stopped', None)
 
     def on_ended(self):
         with self._lock:
@@ -445,6 +498,8 @@ class PlaybackSession(object):
             self._schedule_next_reconnect()
 
     def _schedule_next_reconnect(self):
+        # Never leave an earlier Reconnect Attempt timer running alongside
+        # the new one: two would mean two Attempts fighting over the player.
         self._cancel_reconnect_timer()
         delay = RECONNECT_DELAYS[self._reconnect_delay_index]
         attempt_number = self._reconnect_delay_index + 1
@@ -779,6 +834,7 @@ class PlaybackSession(object):
         return url, headers
 
     def _arm_start_timer(self):
+        self._cancel_start_timer()
         self._start_timer = self.scheduler(START_TIMEOUT_SECONDS, self._on_start_timeout)
 
     def _cancel_start_timer(self):

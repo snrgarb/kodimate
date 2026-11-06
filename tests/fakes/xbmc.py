@@ -58,6 +58,9 @@ class Player(object):
     def isPlaying(self):
         return False
 
+    def getPlayingFile(self):
+        return ''
+
     def getTime(self):
         return 0
 
@@ -68,6 +71,9 @@ class Player(object):
         pass
 
     def pause(self):
+        pass
+
+    def onPlayBackStarted(self):
         pass
 
     def onAVStarted(self):

@@ -134,7 +134,7 @@ _Avoid_: Channel switching
 The on-screen display shown over live video, presenting channel and programme information.
 
 **Playback Session**:
-One Channel's playback from the moment it is selected (by Zapping, Catch-up, or startup autoplay) until the user leaves it or selects another Channel. Moves through the states Connecting, Playing, Reconnecting, and Failed. A Playback Session keeps the Channel as it was when the session started; a Refresh never changes or interrupts a running session.
+One Channel's playback from the moment it is selected (by Zapping, Catch-up, or startup autoplay) until the user leaves it or selects another Channel. Moves through the states Connecting, Playing, Reconnecting, Failed, and Stopped. A Playback Session keeps the Channel as it was when the session started; a Refresh never changes or interrupts a running session.
 _Avoid_: stream session, play session
 
 **Connecting**:
@@ -144,7 +144,18 @@ The Playback Session state from selection until video is confirmed to be playing
 The Playback Session state in which video is confirmed to be playing.
 
 **Reconnecting**:
-The Playback Session state entered when a Playing session's stream stops without user action. A bounded number of Attempts are made to resume; if none succeeds the session becomes Failed.
+The Playback Session state entered on a Drop. A bounded number of Attempts are made to resume; if none succeeds the session becomes Failed.
+
+**Drop**:
+A Playing session's stream ending or failing without anyone asking it to (Kodi reports it ended or errored), or a Stall. A Drop leads to Reconnecting; an external stop never does.
+_Avoid_: disconnect, outage
+
+**Stall**:
+A live Playing session whose playback position has not moved for 20 s (Kodi stuck caching while the stream stays open). Treated as a Drop. Never a Stall: the user's pause, or playing Behind live inside the Timeshift buffer (the position still moves). Before the first Attempt, Kodimate stops the stalled stream and waits until it is fully gone (ADR 0007).
+_Avoid_: freeze, hang
+
+**Stopped**:
+The terminal Playback Session state after an external stop: a stop Kodimate did not ask for (Kodi's own Stop, JSON-RPC `Player.Stop`) or another add-on starting playback. No Attempts follow. Kodimate's own stops (Zapping, a Stall, a start timeout) never end a session this way.
 
 **Failed**:
 The terminal Playback Session state after every Attempt (including any Live Form fallback) has failed. The user stays in the player with the Failure Reason shown and the channel list open; selecting the same Channel again starts a fresh Playback Session.

@@ -3394,3 +3394,22 @@ def test_reentrant_oninit_rearms_lost_now_tick(tmp_path, monkeypatch):
         assert window.scheduler.pending_count() == 1
     finally:
         conn.close()
+
+
+def test_oninit_publishes_the_guide_as_the_window_to_bring_forward(tmp_path, monkeypatch):
+    # issue #77: a second Kodimate launch activates this window instead of
+    # starting a second script; Kodi re-runs onInit whenever it is back on top.
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        monkeypatch.setattr(xbmcgui, '_current_window_id', 13001)
+        window = _window(conn)
+        assert xbmcgui.Window(10000).getProperty('script.kodimate.front_window') == '13001'
+
+        xbmcgui.Window(10000).setProperty('script.kodimate.front_window', '13002')
+        window.onInit()
+
+        assert xbmcgui.Window(10000).getProperty('script.kodimate.front_window') == '13001'
+    finally:
+        conn.close()

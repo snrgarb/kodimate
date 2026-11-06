@@ -37,6 +37,7 @@ class FakePlayer(object):
         self.stop_calls = 0
         self.attached = None
         self.detached = None
+        self.detached_all = []
         self.time = 0
         self.time_raises = False
         self.total_time = 0
@@ -70,6 +71,7 @@ class FakePlayer(object):
 
     def detach(self, session):
         self.detached = session
+        self.detached_all.append(session)
 
 
 class FakeScheduler(object):
@@ -662,7 +664,7 @@ def test_back_hides_bar_then_leaves(tmp_path):
     assert window.player.detached is None
 
     window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))
-    assert window.player.detached is window.session
+    assert window.session in window.player.detached_all
 
 
 def test_back_closes_list_before_bar(tmp_path):
@@ -2913,6 +2915,192 @@ def test_rewind_forward_remote_actions_seek(tmp_path):
     assert window.player.seek_calls == [40, 50]
 
 
+# -- issue #77: external stop / foreign playback end the session; close and
+# re-init never leave a session or transition running ---------------------
+
+def _zap_pending(conn):
+    provider_id, snapshot = _setup_channel(conn, channel_key='a', name='Alpha')
+    _channel(conn, provider_id, 'b', name='Bravo', position=1)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    window._zap(provider_id, 'b')  # outgoing session aborted, awaiting its stop callback
+    assert window._pending_transition is not None
+    return window
+
+
+def test_external_stop_shows_stopped_and_makes_no_reconnect_attempts(tmp_path):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    window.clock.advance(10)
+    plays_before = len(window.player.plays)
+
+    window.on_external_stop('stop')
+    for _ in range(6):
+        window.clock.advance(10)
+        window.scheduler.advance(10)
+
+    assert window.getProperty('state') == 'stopped'
+    assert window.getProperty('status_text') == ''
+    assert window.getProperty('list_visible') == '0'
+    assert len(window.player.plays) == plays_before
+
+
+def test_ok_after_an_external_stop_starts_a_fresh_session(tmp_path):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    window.on_external_stop('stop')
+    plays_before = len(window.player.plays)
+
+    window.onAction(xbmcgui.Action(xbmcgui.ACTION_SELECT_ITEM))
+
+    assert len(window.player.plays) == plays_before + 1
+    assert window.getProperty('state') == 'connecting'
+
+
+def test_stop_classed_external_while_a_transition_awaits_our_own_stop_runs_the_transition(tmp_path):
+    # The outgoing session was already stopped by Kodimate, so any stop now
+    # is the answer to that stop, whatever the player made of it.
+    conn = _conn(tmp_path)
+    window = _zap_pending(conn)
+    plays_before = len(window.player.plays)
+
+    window.on_external_stop('stop')
+
+    assert len(window.player.plays) == plays_before + 1
+    assert window.getProperty('channel_name') == 'Bravo'
+    assert window.session.state == 'connecting'
+
+
+def test_foreign_playback_cancels_a_pending_transition(tmp_path):
+    conn = _conn(tmp_path)
+    window = _zap_pending(conn)
+    plays_before = len(window.player.plays)
+
+    window.on_external_stop('foreign')
+    window.on_stopped()
+    window.scheduler.advance(3)  # the transition's fallback timer
+
+    assert len(window.player.plays) == plays_before
+    assert window.getProperty('state') == 'stopped'
+
+
+def test_close_aborts_an_alive_session_so_no_reconnects_run_after_it(tmp_path):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    session = window.session
+    session.on_av_started()
+    window.clock.advance(10)
+
+    window.close()
+    session.on_ended()  # a Drop arriving after the window closed
+    window.scheduler.advance(0)
+    window.scheduler.advance(30)
+
+    assert window.player.stop_calls == 1
+    assert len(window.player.plays) == 1
+    assert session.state != 'reconnecting'
+
+
+def test_close_detaches_the_window_from_the_player(tmp_path):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+
+    window.close()
+
+    assert window.player.detached is window
+
+
+def test_close_drops_a_pending_transition(tmp_path):
+    conn = _conn(tmp_path)
+    window = _zap_pending(conn)
+    plays_before = len(window.player.plays)
+
+    window.close()
+    window.on_stopped()  # the outgoing session's stop callback, after close
+    window.scheduler.advance(3)
+
+    assert len(window.player.plays) == plays_before
+
+
+def test_reinit_does_not_start_a_second_session_or_thread(tmp_path):
+    # Kodi re-runs onInit whenever the window is activated again (e.g.
+    # brought back to the front by a second launch).
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    session = window.session
+    thread = window._thread
+    session.on_av_started()
+
+    window.onInit()
+
+    assert window.session is session
+    assert window._thread is thread
+    assert len(window.player.plays) == 1
+    assert session.state == 'playing'
+    window.close()
+
+
+def test_oninit_and_reinit_publish_the_window_to_bring_forward(tmp_path, monkeypatch):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    monkeypatch.setattr(xbmcgui, '_current_window_id', 13003)
+
+    window.onInit()
+    assert xbmcgui.Window(10000).getProperty('script.kodimate.front_window') == '13003'
+
+    xbmcgui.Window(10000).setProperty('script.kodimate.front_window', '13001')
+    window.onInit()
+
+    assert xbmcgui.Window(10000).getProperty('script.kodimate.front_window') == '13003'
+    window.close()
+
+
+# -- empty strings (Kodi has not loaded strings.po, issue #78) --------------
+
+def test_connection_limit_status_with_empty_strings_does_not_raise(tmp_path, strings_missing):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    snapshot['max_connections'] = 2
+    window = _window(conn, snapshot)
+    window.onInit()
+
+    window._on_state('failed', 'connection_limit')
+
+    assert window.getProperty('status_text') == '2'
+
+
+def test_catchup_unavailable_toast_with_empty_strings_does_not_raise(tmp_path, strings_missing):
+    conn = _conn(tmp_path)
+    provider_id, snapshot = _setup_channel(conn)
+    conn.execute("UPDATE provider SET name = 'Acme' WHERE id = ?", (provider_id,))
+    snapshot = playback.load_snapshot(conn, provider_id, snapshot['channel_key'])
+    catchup = {'start': 0, 'end': 3600, 'now': 3600, 'title': 'Old Show',
+               'start_dt': datetime(2026, 1, 1, 10, 0), 'end_dt': datetime(2026, 1, 1, 11, 0),
+               'catchup_id': None}
+    calls = []
+    window = _window(conn, snapshot, catchup=catchup, probe_results=[401],
+                     notify=lambda heading, message: calls.append((heading, message)))
+    window.onInit()
+
+    window.session.on_error()
+
+    assert calls == [('Kodimate', 'Acme')]
+
+
 # -- stall detection (issue #79) ----------------------------------------------
 
 def _run_frozen(window, seconds):
@@ -2970,3 +3158,120 @@ def test_kodi_caching_is_not_a_user_pause(tmp_path):
     _run_frozen(window, _stall_seconds())
 
     assert window.session.state == 'reconnecting'
+
+
+# -- replacing an ffmpegdirect stream waits for a full stop (ADR 0007) ---------
+
+def _ffmpegdirect(monkeypatch, timeshift):
+    import xbmcaddon
+    monkeypatch.setitem(xbmc._conditions, _FFMPEGDIRECT_ENABLED, True)
+    monkeypatch.setitem(xbmcaddon._settings, 'live_timeshift', timeshift)
+
+
+def _busy_player(window, busy):
+    """isPlaying() for the window's fake player: busy[0]."""
+    window.player.isPlaying = lambda: busy[0]
+
+
+def _timeshift_zap_pending(tmp_path, monkeypatch):
+    _ffmpegdirect(monkeypatch, timeshift=True)
+    conn = _conn(tmp_path)
+    provider_id, snapshot = _setup_channel(conn, channel_key='a', name='Alpha')
+    _channel(conn, provider_id, 'b', name='Bravo', position=1)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    busy = [True]
+    _busy_player(window, busy)
+    plays_before = len(window.player.plays)
+    window._zap(provider_id, 'b')
+    return window, busy, plays_before
+
+
+def test_zap_off_a_timeshift_stream_waits_for_full_stop_and_settle(tmp_path, monkeypatch):
+    window, busy, plays_before = _timeshift_zap_pending(tmp_path, monkeypatch)
+
+    busy[0] = False
+    window.on_stopped()  # outgoing stream's stop callback
+    assert len(window.player.plays) == plays_before  # callback alone does not open
+    _run_frozen(window, playback.STOP_POLL_SECONDS)
+    assert len(window.player.plays) == plays_before  # settling
+    _run_frozen(window, playback.STOP_SETTLE_SECONDS)
+
+    assert len(window.player.plays) == plays_before + 1
+    assert window.snapshot['channel_key'] == 'b'
+
+
+def test_zap_off_a_timeshift_stream_does_not_open_while_player_is_busy(tmp_path, monkeypatch):
+    window, busy, plays_before = _timeshift_zap_pending(tmp_path, monkeypatch)
+    window.on_stopped()
+
+    _run_frozen(window, 10)  # well past the native path's 3 s fallback
+    assert len(window.player.plays) == plays_before
+
+    busy[0] = False
+    _run_frozen(window, playback.STOP_POLL_SECONDS + playback.STOP_SETTLE_SECONDS)
+    assert len(window.player.plays) == plays_before + 1
+
+
+def test_zap_off_a_timeshift_stream_that_never_stops_opens_nothing(tmp_path, monkeypatch):
+    window, busy, plays_before = _timeshift_zap_pending(tmp_path, monkeypatch)
+
+    _run_frozen(window, playback.STOP_WAIT_LIMIT_SECONDS + playback.STOP_POLL_SECONDS)
+
+    assert len(window.player.plays) == plays_before
+    assert window.getProperty('state') == 'stopped'
+    assert window._pending_transition is None
+
+
+def test_foreign_playback_during_the_full_stop_wait_cancels_the_zap(tmp_path, monkeypatch):
+    window, busy, plays_before = _timeshift_zap_pending(tmp_path, monkeypatch)
+
+    window.on_external_stop('foreign')
+    busy[0] = False
+    _run_frozen(window, 3 * (playback.STOP_POLL_SECONDS + playback.STOP_SETTLE_SECONDS))
+
+    assert len(window.player.plays) == plays_before
+    assert window.getProperty('state') == 'stopped'
+
+
+def test_catchup_rebuild_through_ffmpegdirect_waits_for_full_stop(tmp_path, monkeypatch):
+    _ffmpegdirect(monkeypatch, timeshift=False)  # outgoing live stream is native
+    conn = _conn(tmp_path)
+    provider_id, snapshot = _setup_channel_with_programmes(conn)
+    now = datetime(2026, 1, 1, 12, 30)  # Show3 12:00-13:00 airing
+    window = _window(conn, snapshot, now_fn=FakeNow(now))
+    window.onInit()
+    window.session.on_av_started()
+    window.player.total_time = 0
+    window.player.time = 0
+    busy = [False]
+    _busy_player(window, busy)
+    window.setFocusId(SEEK_ROW_ID)
+    plays_before = len(window.player.plays)
+
+    window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))
+    window.scheduler.advance(0.75)
+    window.on_stopped()
+    assert len(window.player.plays) == plays_before
+
+    _run_frozen(window, playback.STOP_POLL_SECONDS + playback.STOP_SETTLE_SECONDS)
+
+    assert window.catchup is not None
+    assert window.catchup['title'] == 'Show3'
+    assert len(window.player.plays) == plays_before + 1
+
+
+def test_zap_off_a_native_stream_still_opens_on_the_stop_callback(tmp_path):
+    conn = _conn(tmp_path)
+    provider_id, snapshot = _setup_channel(conn, channel_key='a', name='Alpha')
+    _channel(conn, provider_id, 'b', name='Bravo', position=1)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    plays_before = len(window.player.plays)
+
+    window._zap(provider_id, 'b')
+    window.on_stopped()
+
+    assert len(window.player.plays) == plays_before + 1

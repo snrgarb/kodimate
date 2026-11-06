@@ -16,7 +16,7 @@ import xbmc
 import xbmcaddon
 import xbmcgui
 
-from .. import autoplay, catchup, channels, guide, ipc, log, osd, playback, seek, urls
+from .. import autoplay, catchup, channels, guide, ipc, l10n, log, osd, playback, seek, urls
 from .. import player as player_module
 from .. import providers
 from . import programme_info
@@ -132,11 +132,13 @@ class PlaybackWindow(xbmcgui.WindowXML):
         self._awaiting_upnext_stop_target = _NO_UPNEXT_TARGET
         self._pending_transition = None
         self._pending_transition_fallback_timer = None
+        self._pending_stop_wait = None
         self._lock = threading.RLock()
         self._paused = False
         self._seek_timer = None
         self._seek_stepper = None
         self._screensaver_inhibited = False
+        self._initialised = False
         if self.osd_position is None:
             self.osd_position = self._addon_setting_string('osd_position', 'top')
         if self.osd_position != 'bottom':
@@ -176,6 +178,13 @@ class PlaybackWindow(xbmcgui.WindowXML):
         return window
 
     def onInit(self):
+        # Kodi runs onInit again each time this window is activated anew
+        # (e.g. a second Kodimate launch bringing it back to the front):
+        # one Playback Session and one progress thread per window, ever.
+        ipc.publish_current_window()
+        if self._initialised:
+            return
+        self._initialised = True
         if self.player is None:
             self.player = player_module.get_player()
         if self.probe is None:
@@ -377,6 +386,42 @@ class PlaybackWindow(xbmcgui.WindowXML):
     def on_ended(self):
         self._on_player_stop_or_end(is_ended=True)
 
+    def on_external_stop(self, cause='stop'):
+        """A stop Kodimate did not request, or another add-on's playback
+        (`KodimatePlayer`, issue #77): the Playback Session ends and the
+        window shows 'stopped'."""
+        with self._lock:
+            log.debug('Playback external stop callback: cause={0} pending={1}'.format(
+                cause, self._pending_transition is not None
+            ))
+            awaiting_own_stop = (
+                self._pending_transition is not None
+                or self._awaiting_upnext_stop_target is not _NO_UPNEXT_TARGET
+            )
+            if cause == 'stop' and (awaiting_own_stop or (
+                    self.catchup and self._playing and not self._upnext and self._near_catchup_end())):
+                # Kodimate already stopped the outgoing session, so this is
+                # the answer to that stop; or a Catch-up programme reaching
+                # its end. Both keep their existing handling.
+                self._on_player_stop_or_end(is_ended=False)
+                return
+            self._cancel_pending_transition()
+            self._awaiting_upnext_stop_target = _NO_UPNEXT_TARGET
+            self._cancel_upnext_fallback_timer()
+            self._cancel_upnext()
+            self._reset_transient_playback_state()
+            if awaiting_own_stop:
+                # Foreign playback took the player while Kodimate was
+                # between sessions: the deferred one is dropped above.
+                self._playing = False
+                self.setProperty('state', 'stopped')
+                self.setProperty('status_text', '')
+                self._show_bar(arm_hide=False)
+                return
+            session = self.session
+        if session is not None:
+            session.on_external_stop(cause)
+
     def _on_player_stop_or_end(self, is_ended):
         with self._lock:
             log.debug(
@@ -395,6 +440,11 @@ class PlaybackWindow(xbmcgui.WindowXML):
                 # (possibly late) after we already asked it to abort in
                 # _replace_session: run the deferred transition instead of
                 # forwarding this to whatever session is current now.
+                if self._pending_stop_wait is not None:
+                    # ffmpegdirect: the callback alone is not enough, the
+                    # stop wait opens the next stream (ADR 0007).
+                    self._pending_stop_wait['callback'] = True
+                    return
                 self._run_pending_transition('callback')
                 return
             if self.catchup and self._playing and not self._upnext and self._near_catchup_end():
@@ -445,7 +495,7 @@ class PlaybackWindow(xbmcgui.WindowXML):
             self.setProperty('status_text', '')
             self._show_bar(arm_hide=False)
 
-    def _replace_session(self, prepare):
+    def _replace_session(self, prepare, opens_inputstream=False):
         """Replace the running session with a new one built by `prepare()`
         (sets self.snapshot/self.catchup for the session `_start_new_session`
         is about to build) without ever letting the outgoing session's
@@ -461,16 +511,26 @@ class PlaybackWindow(xbmcgui.WindowXML):
         eventually runs (last wins). With no alive session, run
         immediately. Used by every "replace the running session" transition
         (zap, live-to-Catch-up seek rebuild, programme-step catch-up);
-        Up-next keeps its own, pre-existing await-stop mechanism."""
+        Up-next keeps its own, pre-existing await-stop mechanism.
+
+        When the outgoing stream played through inputstream.ffmpegdirect,
+        or `opens_inputstream` (the new session will), the stop callback
+        alone does not open the next stream: it waits, as the session does
+        after a stall, for the player to be idle, the callback (or
+        STOP_CALLBACK_WAIT_SECONDS), then STOP_SETTLE_SECONDS (ADR 0007,
+        issue #80)."""
         self._reset_transient_playback_state()
         if self._pending_transition is not None:
             log.debug('Playback session replace: transition already pending, replacing it (last wins)')
             self._pending_transition = prepare
+            if opens_inputstream and self._pending_stop_wait is None:
+                self._begin_pending_stop_wait()
             return
         session = self.session
         if session is not None and self.getProperty('state') in _ALIVE_STATES:
-            log.debug('Playback session replace: deferred, session alive (state={0})'.format(
-                self.getProperty('state')
+            full_stop = opens_inputstream or bool(getattr(session, 'uses_inputstream', False))
+            log.debug('Playback session replace: deferred, session alive (state={0}, full_stop={1})'.format(
+                self.getProperty('state'), full_stop
             ))
             self._pending_transition = prepare
             session.abort()
@@ -481,18 +541,68 @@ class PlaybackWindow(xbmcgui.WindowXML):
                 'status_text', xbmcaddon.Addon().getLocalizedString(_STR_CONNECTING)
             )
             self._show_bar(arm_hide=False)
-            self._pending_transition_fallback_timer = self.scheduler(
-                3, self._on_pending_transition_fallback
-            )
+            if full_stop:
+                self._begin_pending_stop_wait()
+            else:
+                self._pending_transition_fallback_timer = self.scheduler(
+                    3, self._on_pending_transition_fallback
+                )
             return
         log.debug('Playback session replace: immediate, no alive session')
         prepare()
         self._start_new_session()
 
+    def _begin_pending_stop_wait(self):
+        self._cancel_pending_transition_fallback()
+        wait = {'since': self.clock(), 'callback': False}
+        self._pending_stop_wait = wait
+        self._pending_transition_fallback_timer = self.scheduler(
+            playback.STOP_POLL_SECONDS, lambda: self._pending_stop_poll(wait)
+        )
+
+    def _player_is_playing(self):
+        try:
+            return bool(self.player.isPlaying())
+        except Exception:
+            return False
+
+    def _pending_stop_poll(self, wait):
+        playing = self._player_is_playing()
+        with self._lock:
+            if self._pending_stop_wait is not wait or self._pending_transition is None:
+                return
+            elapsed = self.clock() - wait['since']
+            if not playing and (wait['callback'] or elapsed >= playback.STOP_CALLBACK_WAIT_SECONDS):
+                log.log('Playback session replace: outgoing stream gone after {0:.1f}s (callback={1}); '
+                        'opening next in {2}s'.format(elapsed, 'yes' if wait['callback'] else 'no',
+                                                      playback.STOP_SETTLE_SECONDS))
+                self._pending_transition_fallback_timer = self.scheduler(
+                    playback.STOP_SETTLE_SECONDS, lambda: self._pending_stop_settled(wait)
+                )
+                return
+            if elapsed >= playback.STOP_WAIT_LIMIT_SECONDS:
+                log.log('Playback session replace: outgoing stream still busy after {0:.1f}s; '
+                        'not opening a new stream over it'.format(elapsed))
+                self._cancel_pending_transition()
+                self.setProperty('state', 'stopped')
+                self.setProperty('status_text', '')
+                self._show_bar(arm_hide=False)
+                return
+            self._pending_transition_fallback_timer = self.scheduler(
+                playback.STOP_POLL_SECONDS, lambda: self._pending_stop_poll(wait)
+            )
+
+    def _pending_stop_settled(self, wait):
+        with self._lock:
+            if self._pending_stop_wait is not wait or self._pending_transition is None:
+                return
+            self._run_pending_transition('stopped')
+
     def _run_pending_transition(self, source):
         log.debug('Playback pending transition running (source={0})'.format(source))
         prepare = self._pending_transition
         self._pending_transition = None
+        self._pending_stop_wait = None
         self._cancel_pending_transition_fallback()
         if prepare is None:
             return
@@ -512,6 +622,7 @@ class PlaybackWindow(xbmcgui.WindowXML):
 
     def _cancel_pending_transition(self):
         self._pending_transition = None
+        self._pending_stop_wait = None
         self._cancel_pending_transition_fallback()
 
     def _reset_transient_playback_state(self):
@@ -533,8 +644,8 @@ class PlaybackWindow(xbmcgui.WindowXML):
         if state == 'failed' and reason == 'catchup_unavailable':
             self.setProperty('state', state)
             self.setProperty('reason', reason)
-            self.notify('Kodimate', addon.getLocalizedString(_STR_CATCHUP_UNAVAILABLE)
-                        % self.snapshot['provider_name'])
+            self.notify('Kodimate', l10n.format_localized(
+                addon.getLocalizedString(_STR_CATCHUP_UNAVAILABLE), self.snapshot['provider_name']))
             self.close()
             return
         self.setProperty('state', state)
@@ -543,13 +654,14 @@ class PlaybackWindow(xbmcgui.WindowXML):
             self.setProperty('status_text', addon.getLocalizedString(_STR_CONNECTING))
         elif state == 'reconnecting':
             self.setProperty('status_text', addon.getLocalizedString(_STR_RECONNECTING))
-        elif state == 'playing':
+        elif state in ('playing', 'stopped'):
             self.setProperty('status_text', '')
         elif state == 'failed':
             string_id = _REASON_STRINGS.get(reason, _STR_UNAVAILABLE)
             text = addon.getLocalizedString(string_id)
             if reason == 'connection_limit' and self.snapshot.get('max_connections'):
-                text = addon.getLocalizedString(_STR_CONNECTION_LIMIT_N) % self.snapshot['max_connections']
+                text = l10n.format_localized(
+                    addon.getLocalizedString(_STR_CONNECTION_LIMIT_N), self.snapshot['max_connections'])
             self.setProperty('status_text', text)
 
         self._playing = (state == 'playing')
@@ -744,7 +856,7 @@ class PlaybackWindow(xbmcgui.WindowXML):
 
             def prepare():
                 self.catchup = self._catchup_dict_for(programme, now)
-            self._replace_session(prepare)
+            self._replace_session(prepare, opens_inputstream=self._ffmpegdirect_enabled())
 
     def _referenced_programme(self):
         if self._step_programme is not None:
@@ -1021,13 +1133,13 @@ class PlaybackWindow(xbmcgui.WindowXML):
 
         def prepare():
             self.catchup = self._catchup_dict_for(programme, now, offset=offset)
-        self._replace_session(prepare)
+        self._replace_session(prepare, opens_inputstream=self._ffmpegdirect_enabled())
 
     def _rebuild_for_target(self, target_epoch):
         def unavailable():
             addon = xbmcaddon.Addon()
-            self.notify('Kodimate', addon.getLocalizedString(_STR_CATCHUP_UNAVAILABLE)
-                        % self.snapshot['provider_name'])
+            self.notify('Kodimate', l10n.format_localized(
+                addon.getLocalizedString(_STR_CATCHUP_UNAVAILABLE), self.snapshot['provider_name']))
         self._rebuild_at_target(target_epoch, unavailable)
 
     def _player_paused(self):
@@ -1536,6 +1648,16 @@ class PlaybackWindow(xbmcgui.WindowXML):
         self.close()
 
     def close(self):
+        # Never leave a Playback Session or a deferred transition running
+        # behind a closed window: either would keep reconnecting / start a
+        # new stream with nothing on screen (issue #77).
+        self._cancel_pending_transition()
+        self._awaiting_upnext_stop_target = _NO_UPNEXT_TARGET
+        session = self.session
+        if session is not None and session.state in _ALIVE_STATES:
+            session.abort()
+        if self.player is not None:
+            self.player.detach(self)
         if getattr(self, '_watcher', None) is not None:
             self._watcher.stop()
         if self._stop_event is not None:
