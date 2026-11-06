@@ -923,3 +923,24 @@ def test_date_label_today_with_empty_today_label_falls_back_to_weekday():
     now = datetime(2026, 9, 18, 10, 0)
     at_time = datetime(2026, 9, 18, 18, 0)
     assert guide.date_label(at_time, now, today_label='', tz=timezone.utc) == 'Fri, 18 Sep'
+
+
+# -- empty channel list, now badge ------------------------------------------
+
+def test_now_badge_x_centres_on_the_line_away_from_the_edges():
+    assert guide.now_badge_x(1000, 685, 1920, 80) == 960
+
+
+def test_now_badge_x_starts_at_the_timeline_left_edge_near_the_start():
+    assert guide.now_badge_x(698, 685, 1920, 80) == 685
+    assert guide.now_badge_x(685, 685, 1920, 80) == 685
+
+
+def test_now_badge_x_ends_at_the_right_edge_near_the_end():
+    assert guide.now_badge_x(1915, 685, 1920, 80) == 1840
+
+
+def test_compute_top_row_with_no_selection_stays_at_zero():
+    # Kodi reports -1 as the selected position of an empty list.
+    assert guide.compute_top_row(0, -1, visible_rows=6) == 0
+    assert guide.compute_top_row(3, -1, visible_rows=6) == 0

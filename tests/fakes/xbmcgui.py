@@ -127,6 +127,10 @@ class Control(object):
         return len(self._items)
 
     def getSelectedPosition(self):
+        # Real Kodi returns -1 for an empty list (the Guide's
+        # empty-list crash hid behind a fake that returned 0 here).
+        if not self._items:
+            return -1
         return self._selected
 
     def selectItem(self, position):

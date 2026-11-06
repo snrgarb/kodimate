@@ -48,7 +48,9 @@ def test_providers_arg_opens_only_providers(default_module, monkeypatch):
     assert guide_calls == []
 
 
-def test_zero_enabled_opens_providers_then_guide(default_module, monkeypatch):
+def test_zero_enabled_then_back_from_providers_exits_without_a_guide(default_module, monkeypatch):
+    # An empty Guide is useless with no Providers; Back on the
+    # first-run Providers screen leaves Kodimate.
     providers_calls = _stub(monkeypatch, default_module, 'ProvidersWindow')
     guide_calls = _stub(monkeypatch, default_module, 'GuideWindow')
     monkeypatch.setattr(sys, 'argv', ['default.py'])
@@ -56,6 +58,28 @@ def test_zero_enabled_opens_providers_then_guide(default_module, monkeypatch):
     default_module.run()
 
     assert len(providers_calls) == 1
+    assert guide_calls == []
+    assert default_module.ipc.InstanceLock('probe').acquire()
+
+
+def test_zero_enabled_then_provider_added_opens_providers_then_guide(default_module, monkeypatch):
+    calls = []
+
+    class _AddingProviders(object):
+        @classmethod
+        def open(cls, conn, **kwargs):
+            calls.append('providers')
+            conn.execute(
+                "INSERT INTO provider (kind, name, enabled, sort_order) VALUES ('m3u', 'P', 1, 0)")
+            conn.commit()
+
+    monkeypatch.setattr(default_module, 'ProvidersWindow', _AddingProviders)
+    guide_calls = _stub(monkeypatch, default_module, 'GuideWindow')
+    monkeypatch.setattr(sys, 'argv', ['default.py'])
+
+    default_module.run()
+
+    assert calls == ['providers']
     assert len(guide_calls) == 1
 
 
@@ -111,7 +135,8 @@ def test_second_launch_while_running_opens_nothing_and_brings_the_running_one_fo
     assert _home().getProperty('script.kodimate.instance').startswith('other;')
 
 
-def test_launch_holds_the_lock_while_running_and_releases_it_on_exit(default_module, monkeypatch):
+def test_launch_holds_the_lock_while_running_and_releases_it_on_exit(default_module, monkeypatch, tmp_path):
+    _enabled_provider(tmp_path)
     seen = []
 
     class _Guide(object):
@@ -129,7 +154,8 @@ def test_launch_holds_the_lock_while_running_and_releases_it_on_exit(default_mod
     assert _home().getProperty('script.kodimate.instance') == ''
 
 
-def test_lock_is_released_when_a_window_raises(default_module, monkeypatch):
+def test_lock_is_released_when_a_window_raises(default_module, monkeypatch, tmp_path):
+    _enabled_provider(tmp_path)
     class _Boom(object):
         @classmethod
         def open(cls, **kwargs):
@@ -145,7 +171,8 @@ def test_lock_is_released_when_a_window_raises(default_module, monkeypatch):
     assert _home().getProperty('script.kodimate.instance') == ''
 
 
-def test_a_stale_lock_from_a_dead_script_does_not_block_a_launch(default_module, monkeypatch):
+def test_a_stale_lock_from_a_dead_script_does_not_block_a_launch(default_module, monkeypatch, tmp_path):
+    _enabled_provider(tmp_path)
     _home().setProperty('script.kodimate.instance', 'dead;1')
     guide_calls = _stub(monkeypatch, default_module, 'GuideWindow')
     _stub(monkeypatch, default_module, 'ProvidersWindow')

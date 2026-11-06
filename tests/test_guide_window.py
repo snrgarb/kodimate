@@ -2054,7 +2054,8 @@ def test_generation_change_falls_back_to_all_when_group_vanishes(tmp_path):
         assert window._favourites is False
         assert window._provider_id is None
         assert window.getProperty('guide_filter') == 'String 32141'
-        assert window.getControl(CHANNEL_LIST_ID).getSelectedPosition() == 0
+        assert window.getControl(CHANNEL_LIST_ID).getSelectedPosition() == -1
+        assert window._top_row == 0
     finally:
         conn.close()
 
@@ -2404,7 +2405,7 @@ def test_focus_channel_id_outside_filtered_rows_defaults_to_first_row(tmp_path):
                               conn=conn, favourites=True, focus_channel_id=cid_a)
         window.onInit()
         assert window._channel_rows == []
-        assert window.getControl(CHANNEL_LIST_ID).getSelectedPosition() == 0
+        assert window.getControl(CHANNEL_LIST_ID).getSelectedPosition() == -1
         assert window._top_row == 0
     finally:
         conn.close()
@@ -2853,9 +2854,12 @@ def test_header_now_slot_and_label_set_when_now_in_viewport(tmp_path):
         conn.close()
 
 
-def test_now_badge_sits_in_time_row_centred_on_now_line(tmp_path):
+def test_now_badge_sits_in_time_row_centred_on_now_line(tmp_path, monkeypatch):
     conn = _conn(tmp_path)
     try:
+        # Mid-slot, away from either edge, so the badge is not clamped.
+        monkeypatch.setattr(win_guide, 'datetime', _FakeDatetime)
+        _FakeDatetime._now = datetime(2026, 11, 6, 12, 40)
         pid = _provider(conn)
         _channel(conn, pid, "a", "Alpha", 0)
         window = _window(conn)
@@ -3414,3 +3418,190 @@ def test_oninit_publishes_the_guide_as_the_window_to_bring_forward(tmp_path, mon
         assert xbmcgui.Window(10000).getProperty('script.kodimate.front_window') == '13001'
     finally:
         conn.close()
+
+
+# -- empty channel list (Kodi's getSelectedPosition() is -1) ------
+
+def test_empty_guide_with_no_providers_opens_without_error(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        window = _window_with_scheduler(conn)
+        assert window._channel_rows == []
+        assert window._top_row == 0
+        assert all(cells == [] for cells in window._row_cells)
+        assert window.getProperty('strip_channel_name') == ''
+        assert window.getProperty('hint_bar') != ''
+        assert window._initialised
+    finally:
+        conn.close()
+
+
+def test_every_key_on_an_empty_guide_is_a_harmless_no_op(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        window = _window_with_scheduler(conn)
+        action_ids = (
+            xbmcgui.ACTION_MOVE_RIGHT, xbmcgui.ACTION_MOVE_RIGHT, xbmcgui.ACTION_MOVE_LEFT,
+            xbmcgui.ACTION_MOVE_UP, xbmcgui.ACTION_MOVE_DOWN,
+            win_guide._ACTION_PAGE_UP, win_guide._ACTION_PAGE_DOWN,
+            win_guide._ACTION_NEXT_ITEM, win_guide._ACTION_PREV_ITEM,
+            win_guide._ACTION_REMOTE_0, win_guide._ACTION_SHOW_INFO,
+            win_guide._ACTION_LONG_PRESS_OK,
+        )
+        for zone in ('column', 'grid'):
+            window._zone = zone
+            for action_id in action_ids:
+                window.onAction(xbmcgui.Action(action_id))
+                window._zone = zone
+            window.onClick(CHANNEL_LIST_ID)
+        window._zone = 'panel'
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_RIGHT))
+        window.onClick(win_guide.PANEL_LIST_ID)
+        window.scheduler.advance(win_guide._NOW_TICK_SECONDS)
+        _notify_refreshed(window)
+        assert window._channel_rows == []
+        assert window._top_row == 0
+    finally:
+        conn.close()
+
+
+def test_refresh_that_brings_first_channels_into_an_empty_guide_shows_them(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        window = _window_with_scheduler(conn)
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        _bump_generation(2)
+        _notify_refreshed(window)
+        assert [row['name'] for row in window._channel_rows] == ['Alpha']
+        assert window.getControl(CHANNEL_LIST_ID).getSelectedPosition() == 0
+        assert window._top_row == 0
+        assert len(window._row_cells[0]) == 1
+        assert window.getProperty('strip_channel_name') == 'Alpha'
+    finally:
+        conn.close()
+
+
+def test_refresh_that_empties_the_guide_clears_rows_without_error(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        window = _window_with_scheduler(conn)
+        conn.execute("UPDATE provider SET enabled = 0")
+        _bump_generation(2)
+        _notify_refreshed(window)
+        assert window._channel_rows == []
+        assert all(cells == [] for cells in window._row_cells)
+        assert window.getProperty('strip_channel_name') == ''
+    finally:
+        conn.close()
+
+
+def test_failed_first_init_closes_the_guide_so_kodimate_can_exit(tmp_path, monkeypatch):
+    conn = _conn(tmp_path)
+    try:
+        window = GuideWindow('script-kodimate-guide.xml', '/addon', 'Main', '1080i', conn=conn)
+        window.scheduler = FakeScheduler()
+
+        def boom():
+            raise RuntimeError('boom')
+        monkeypatch.setattr(window, '_relayout', boom)
+        closed = []
+        monkeypatch.setattr(window, 'close', lambda: closed.append(True))
+        window.onInit()
+        assert closed == [True]
+    finally:
+        conn.close()
+
+
+def test_ui_thread_moves_hold_the_window_lock(tmp_path, monkeypatch):
+    # The Monitor thread (_on_generation_change) swaps _channel_rows and
+    # programmes under self._lock; the UI-thread handlers that read them and
+    # move the viewport must take the same lock.
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        window = _window_with_scheduler(conn)
+        held = []
+        real_load = window._load_programmes
+
+        def spy():
+            held.append(window._lock._is_owned())
+            real_load()
+        monkeypatch.setattr(window, '_load_programmes', spy)
+        window._zone = 'grid'
+        window.onAction(xbmcgui.Action(win_guide._ACTION_NEXT_ITEM))
+        window.onAction(xbmcgui.Action(win_guide._ACTION_REMOTE_0))
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_RIGHT))
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_RIGHT))
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_RIGHT))
+        assert held and all(held)
+    finally:
+        conn.close()
+
+
+# -- the now badge never covers the day label ---------------------
+
+@pytest.mark.parametrize('minutes', [0, 1, 2, 5])
+def test_now_badge_never_starts_left_of_the_timeline(tmp_path, monkeypatch, minutes):
+    conn = _conn(tmp_path)
+    try:
+        monkeypatch.setattr(win_guide, 'datetime', _FakeDatetime)
+        _FakeDatetime._now = datetime(2026, 11, 6, 12, 0)
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        window = _window_with_scheduler(conn)
+        _FakeDatetime._now = window._viewport_start + timedelta(minutes=minutes)
+        window._refresh_now_marker()
+        badge_image = window.getControl(win_guide._NOW_BADGE_IMAGE_ID)
+        badge_label = window.getControl(win_guide._NOW_BADGE_LABEL_ID)
+        assert badge_image.getX() >= win_guide._GRID_X
+        assert badge_label.getX() == badge_image.getX()
+        # The red line itself still marks the true time.
+        assert window.now_line.getX() < win_guide._GRID_X + win_guide._NOW_BADGE_WIDTH
+    finally:
+        conn.close()
+
+
+def test_now_badge_never_runs_off_the_right_edge(tmp_path, monkeypatch):
+    conn = _conn(tmp_path)
+    try:
+        monkeypatch.setattr(win_guide, 'datetime', _FakeDatetime)
+        _FakeDatetime._now = datetime(2026, 11, 6, 12, 0)
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        window = _window_with_scheduler(conn)
+        _FakeDatetime._now = window._viewport_start + timedelta(minutes=179)
+        window._refresh_now_marker()
+        badge_x = window.getControl(win_guide._NOW_BADGE_IMAGE_ID).getX()
+        assert badge_x + win_guide._NOW_BADGE_WIDTH <= 1920
+    finally:
+        conn.close()
+
+
+def test_skin_day_label_column_ends_where_the_timeline_starts():
+    root = ET.parse(_SKIN_XML).getroot()
+    for control in root.iter('control'):
+        label = control.find('label')
+        if label is not None and 'strip_date' in (label.text or '') and \
+                control.find('posy') is not None and control.find('posy').text == '300':
+            x = int(control.find('posx').text)
+            width = int(control.find('width').text)
+            assert x + width <= win_guide._GRID_X
+            return
+    pytest.fail('day label not found in the time header')
+
+
+def test_skin_strip_placeholder_tiles_hidden_when_no_channel_is_focused():
+    root = ET.parse(_SKIN_XML).getroot()
+    tiles = [
+        control for control in root.iter('control')
+        if control.find('texture') is not None
+        and ('strip_image' in (control.find('texture').text or '')
+             or 'strip_channel_logo' in (control.find('texture').text or ''))
+    ]
+    assert len(tiles) == 2
+    for tile in tiles:
+        assert '!String.IsEmpty(Window.Property(strip_channel_name))' in tile.find('visible').text

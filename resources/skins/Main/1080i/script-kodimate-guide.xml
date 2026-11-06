@@ -217,7 +217,8 @@
                 <height>265</height>
                 <texture fallback="channel-placeholder.png">$INFO[Window.Property(strip_image)]</texture>
                 <aspectratio>keep</aspectratio>
-                <visible>!Player.HasVideo</visible>
+                <!-- No placeholder tile when no Channel is focused (empty Guide). -->
+                <visible>!Player.HasVideo + !String.IsEmpty(Window.Property(strip_channel_name))</visible>
             </control>
 
             <!-- Row 1 (y 20-70): channel logo, number + name, badges
@@ -237,6 +238,7 @@
                     <height>50</height>
                     <texture fallback="channel-placeholder.png">$INFO[Window.Property(strip_channel_logo)]</texture>
                     <aspectratio>keep</aspectratio>
+                    <visible>!String.IsEmpty(Window.Property(strip_channel_name))</visible>
                 </control>
                 <control type="label">
                     <width min="40" max="520">auto</width>

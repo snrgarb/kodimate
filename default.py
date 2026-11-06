@@ -71,6 +71,11 @@ def _run_main():
     try:
         if providers.count_enabled(conn) == 0:
             ProvidersWindow.open(conn=conn)
+            if providers.count_enabled(conn) == 0:
+                # Back from the first-run Providers screen with nothing
+                # added: an empty Guide is useless, so leave.
+                log.log("Kodimate: no enabled providers after the Providers screen; exiting")
+                return
         else:
             if addon.getSettingBool('autoplay_last_channel'):
                 snapshot = autoplay.startup_snapshot(conn)

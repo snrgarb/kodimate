@@ -4,7 +4,9 @@ over programme cells (issue #26). OK on a cell opens the shared Programme
 info dialog and dispatches to Watch live / Start Over / Play Catch-up
 playback (issue #28)."""
 import calendar
+import functools
 import threading
+import traceback
 from datetime import datetime, timedelta
 
 import xbmc
@@ -96,6 +98,18 @@ def _colored(title, color):
     return '[COLOR %s]%s[/COLOR]' % (color, title)
 
 
+def _locked(method):
+    """Run a UI-thread handler under the window's lock: the Monitor thread
+    (_on_generation_change) swaps _channel_rows/_programmes_by_channel/
+    _row_cells under the same lock. Never use on a method that blocks in a
+    modal open()."""
+    @functools.wraps(method)
+    def wrapper(self, *args, **kwargs):
+        with self._lock:
+            return method(self, *args, **kwargs)
+    return wrapper
+
+
 class GuideWindow(BaseWindow):
     xmlFile = 'script-kodimate-guide.xml'
     _tz = None  # override in tests/subclasses to fix the local zone
@@ -123,6 +137,22 @@ class GuideWindow(BaseWindow):
                 self._arm_now_tick()
             return
 
+        # Guards _modal_depth/_render_pending/_closed and every render below:
+        # GenerationWatcher.onNotification runs on Kodi's Monitor thread
+        # while the UI thread may be inside onAction/onClick.
+        self._lock = threading.RLock()
+        self._closed = False
+        try:
+            self._first_init()
+        except Exception:
+            # Kodi only logs an exception raised in onInit and leaves the
+            # window up, half-built, holding the single-instance lock
+            # until Back. Close it so the script can exit.
+            log.log("guide: onInit failed, closing the Guide\n%s" % traceback.format_exc(),
+                    xbmc.LOGERROR)
+            self.close()
+
+    def _first_init(self):
         addon = xbmcaddon.Addon()
         addon_path = addon.getAddonInfo('path')
         self._no_info_title = addon.getLocalizedString(_STR_NO_INFO)
@@ -148,13 +178,8 @@ class GuideWindow(BaseWindow):
 
         self._modal_depth = 0
         self._render_pending = False
-        self._closed = False
         self._watcher = None
         self._now_tick_timer = None
-        # Guards _modal_depth/_render_pending/_closed and every render below:
-        # GenerationWatcher.onNotification runs on Kodi's Monitor thread
-        # while the UI thread may be inside onAction/onClick.
-        self._lock = threading.RLock()
 
         self._populate_channel_list()
         index = guide.initial_cursor_index(self._channel_rows, self.focus_channel_id)
@@ -239,7 +264,7 @@ class GuideWindow(BaseWindow):
         control = self.getControl(CHANNEL_LIST_ID)
         selected = control.getSelectedPosition()
         old_offset = selected - self._top_row
-        old_row = self._channel_rows[selected] if 0 <= selected < len(self._channel_rows) else None
+        old_row = self._channel_row_at(selected)
         old_key = (old_row['provider_id'], old_row['channel_key']) if old_row else None
 
         fell_back = not self._filter_still_valid()
@@ -262,7 +287,7 @@ class GuideWindow(BaseWindow):
                         new_index = index
                         break
                 else:
-                    new_index = min(selected, len(self._channel_rows) - 1) if self._channel_rows else 0
+                    new_index = max(0, min(selected, len(self._channel_rows) - 1))
 
             top_row = new_index - old_offset
             max_top = max(0, len(self._channel_rows) - _VISIBLE_ROWS)
@@ -278,7 +303,8 @@ class GuideWindow(BaseWindow):
         self._render_panel()
 
     def close(self):
-        with self._lock:
+        lock = getattr(self, '_lock', None) or threading.RLock()
+        with lock:
             self._closed = True
             if getattr(self, '_watcher', None) is not None:
                 self._watcher.stop()
@@ -337,8 +363,9 @@ class GuideWindow(BaseWindow):
     def _handle_back(self):
         target = guide.back_target(self._zone)
         if target == 'column':
-            self._zone = 'column'
-            self._relayout()
+            with self._lock:
+                self._zone = 'column'
+                self._relayout()
             self._apply_zone()
             return
         self.close()
@@ -362,16 +389,16 @@ class GuideWindow(BaseWindow):
             self._apply_zone()
             return
         next_zone = guide.zone_transition(self._zone, 'right')
-        self._zone = next_zone
-        self._apply_zone()
-        if next_zone == 'grid':
-            self._relayout()
+        with self._lock:
+            self._zone = next_zone
+            self._apply_zone()
+            if next_zone == 'grid':
+                self._relayout()
 
     def _play_selected_channel(self):
-        channel_index = self.getControl(CHANNEL_LIST_ID).getSelectedPosition()
-        if not (0 <= channel_index < len(self._channel_rows)):
+        channel_row = self._channel_row_at(self.getControl(CHANNEL_LIST_ID).getSelectedPosition())
+        if channel_row is None:
             return
-        channel_row = self._channel_rows[channel_index]
         snapshot = playback.load_snapshot(self.conn, channel_row['provider_id'], channel_row['channel_key'])
         if snapshot is None:
             return
@@ -432,7 +459,8 @@ class GuideWindow(BaseWindow):
         if self._zone == 'column':
             self._play_selected_channel()
             return
-        found = self._focused_grid_cell()
+        with self._lock:
+            found = self._focused_grid_cell()
         if found is None:
             return
         channel_index, cell = found
@@ -442,9 +470,9 @@ class GuideWindow(BaseWindow):
         """Open the shared Programme info dialog for `programme` (a cell or
         a plain channel-programme dict, both carrying start/end/title/
         description) and dispatch to playback per the dialog's result."""
-        if not (0 <= channel_index < len(self._channel_rows)):
+        channel_row = self._channel_row_at(channel_index)
+        if channel_row is None:
             return
-        channel_row = self._channel_rows[channel_index]
         window_days = self._window_days_for_channel(channel_index)
         now = datetime.utcnow()
         state = catchup.cell_state(programme['start'], programme['end'], window_days, now)
@@ -486,8 +514,6 @@ class GuideWindow(BaseWindow):
     def _handle_info(self):
         if self._zone == 'column':
             channel_index = self.getControl(CHANNEL_LIST_ID).getSelectedPosition()
-            if not (0 <= channel_index < len(self._channel_rows)):
-                return
             now = datetime.utcnow()
             programme = next(
                 (p for p in self._channel_programmes(channel_index) if p['start'] <= now < p['end']), None
@@ -497,7 +523,8 @@ class GuideWindow(BaseWindow):
             self._open_programme_info(channel_index, programme)
             return
         if self._zone == 'grid':
-            found = self._focused_grid_cell()
+            with self._lock:
+                found = self._focused_grid_cell()
             if found is None:
                 return
             channel_index, cell = found
@@ -515,11 +542,11 @@ class GuideWindow(BaseWindow):
     def _toggle_favourite(self):
         if self._zone not in ('column', 'grid'):
             return
-        selected = self.getControl(CHANNEL_LIST_ID).getSelectedPosition()
-        if not (0 <= selected < len(self._channel_rows)):
-            return
-        row = self._channel_rows[selected]
         with self._lock:
+            selected = self.getControl(CHANNEL_LIST_ID).getSelectedPosition()
+            row = self._channel_row_at(selected)
+            if row is None:
+                return
             channels.set_favourite(self.conn, row['provider_id'], row['channel_key'], not row['favourite'])
             self._channel_rows = self._query_rows()
             self._populate_channel_list()
@@ -533,9 +560,18 @@ class GuideWindow(BaseWindow):
             self._relayout()
         self._apply_zone()
 
+    def _channel_row_at(self, index):
+        """The Channel row at `index`, or None when out of range (Kodi gives
+        -1 for an empty list). Reads _channel_rows once, so a list swapped
+        by the Monitor thread mid-call cannot raise IndexError."""
+        rows = self._channel_rows
+        if 0 <= index < len(rows):
+            return rows[index]
+        return None
+
     def _window_days_for_channel(self, channel_index):
-        if 0 <= channel_index < len(self._channel_rows):
-            row = self._channel_rows[channel_index]
+        row = self._channel_row_at(channel_index)
+        if row is not None:
             return catchup.effective_window_days(
                 row.get('catchup_days'), None,
                 url_supported=row.get('catchup_supported', True),
@@ -597,7 +633,7 @@ class GuideWindow(BaseWindow):
             items.append(item)
         control.addItems(items)
         if items:
-            index = selected_index if keep_index is None else min(keep_index, len(items) - 1)
+            index = selected_index if keep_index is None else max(0, min(keep_index, len(items) - 1))
             control.selectItem(index)
 
     def _apply_filter(self, filter_state):
@@ -689,8 +725,11 @@ class GuideWindow(BaseWindow):
         self.now_line.setVisible(visible)
         if visible:
             self.now_line.setPosition(x, _STRIP_HEIGHT + _HEADER_HEIGHT)
-            self.getControl(_NOW_BADGE_IMAGE_ID).setPosition(x - _NOW_BADGE_WIDTH // 2, _NOW_BADGE_Y)
-            self.getControl(_NOW_BADGE_LABEL_ID).setPosition(x - _NOW_BADGE_WIDTH // 2, _NOW_BADGE_Y)
+            # Kept inside the timeline so it never covers the day label in
+            # the column left of it.
+            badge_x = guide.now_badge_x(x, _GRID_X, _GRID_X + _GRID_WIDTH, _NOW_BADGE_WIDTH)
+            self.getControl(_NOW_BADGE_IMAGE_ID).setPosition(badge_x, _NOW_BADGE_Y)
+            self.getControl(_NOW_BADGE_LABEL_ID).setPosition(badge_x, _NOW_BADGE_Y)
 
     def _update_header(self):
         now = datetime.utcnow()
@@ -740,7 +779,7 @@ class GuideWindow(BaseWindow):
         addon = xbmcaddon.Addon()
         now = datetime.utcnow()
         selected = self.getControl(CHANNEL_LIST_ID).getSelectedPosition()
-        row = self._channel_rows[selected] if 0 <= selected < len(self._channel_rows) else None
+        row = self._channel_row_at(selected)
 
         if row is not None:
             if self._zone == 'grid':
@@ -831,10 +870,10 @@ class GuideWindow(BaseWindow):
         }
 
     def _channel_programmes(self, channel_index):
-        if 0 <= channel_index < len(self._channel_rows):
-            channel_id = self._channel_rows[channel_index]['id']
-            return self._programmes_by_channel.get(channel_id, [])
-        return []
+        row = self._channel_row_at(channel_index)
+        if row is None:
+            return []
+        return self._programmes_by_channel.get(row['id'], [])
 
     # -- layout ------------------------------------------------------------
 
@@ -868,12 +907,16 @@ class GuideWindow(BaseWindow):
             for row in range(_VISIBLE_ROWS):
                 channel_index = self._top_row + row
                 cells = []
-                if channel_index < len(self._channel_rows):
+                # An empty list's selected position is -1, so the
+                # index must be range-checked on both sides (rows[-1] on []
+                # raised IndexError here).
+                channel_row = self._channel_row_at(channel_index)
+                if channel_row is not None:
                     programmes = self._channel_programmes(channel_index)
                     layout_cells = guide.cell_layout(
                         programmes, self._viewport_start, _GRID_WIDTH, self._no_info_title, now=now,
                     )
-                    channel_id = self._channel_rows[channel_index]['id']
+                    channel_id = channel_row['id']
                     if len(layout_cells) == 1 and layout_cells[0]['filler']:
                         next_programme = self._next_by_channel.get(channel_id)
                         if next_programme is not None:
@@ -992,6 +1035,7 @@ class GuideWindow(BaseWindow):
             - timedelta(hours=guide.VISIBLE_HOURS)
         return floor, ceiling
 
+    @_locked
     def _move_cursor_horizontal(self, direction):
         focused_row = self._focused_row_index()
         row_cells = self._row_cells[focused_row] if 0 <= focused_row < len(self._row_cells) else []
@@ -1028,6 +1072,7 @@ class GuideWindow(BaseWindow):
         self._cursor_time = max(guide.resolve_cursor(new_cells, probe)['start'], new_viewport_start)
         self._relayout()
 
+    @_locked
     def _skip_viewport(self, hours):
         offset = self._cursor_time - self._viewport_start
         now = datetime.utcnow()
@@ -1037,6 +1082,7 @@ class GuideWindow(BaseWindow):
         self._load_programmes()
         self._relayout()
 
+    @_locked
     def _jump_to_now(self):
         now = datetime.utcnow()
         new_start = guide.round_down_30_local(now, self._tz)
@@ -1073,6 +1119,7 @@ class GuideWindow(BaseWindow):
         )
         return True
 
+    @_locked
     def _handle_vertical_move(self):
         # The native list already moved focus before Python's onAction is
         # invoked, so "the previous selection" has to be state saved from

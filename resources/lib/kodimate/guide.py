@@ -218,12 +218,22 @@ def scroll_viewport(viewport_start, direction, floor, ceiling):
 
 def compute_top_row(top_row, selected, visible_rows=VISIBLE_ROWS):
     """Mirror Kodi's own "keep selection in view" scrolling: only ever
-    shifts by the minimum needed to bring `selected` back into view."""
+    shifts by the minimum needed to bring `selected` back into view. An
+    empty list (Kodi reports selected == -1) pins the top row at 0."""
+    if selected < 0:
+        return 0
     if selected < top_row:
         return selected
     if selected >= top_row + visible_rows:
         return selected - visible_rows + 1
     return top_row
+
+
+def now_badge_x(line_x, grid_x, grid_right, badge_width):
+    """Left x of the time header's now badge: centred on the now line, but
+    clamped inside the timeline [grid_x, grid_right] so it never covers the
+    day label left of the timeline or runs off screen."""
+    return max(grid_x, min(line_x - badge_width // 2, grid_right - badge_width))
 
 
 def viewport_changed(prev_top_row, new_top_row, prev_viewport_start, new_viewport_start):
