@@ -892,34 +892,46 @@
             <visible>!String.IsEmpty(Window.Property(guide_now_label))</visible>
         </control>
 
+        <!-- Channel column, x 519-695 (_COLUMN_X/_COLUMN_WIDTH in
+             windows/guide.py). 7 rows * 80 px (_ROW_HEIGHT, _VISIBLE_ROWS:
+             1080 - 367 grid top - 8 gap - 80 hint bar); each cell is 78 px
+             tall so the 2 px row separator matches the programme cells.
+             The 2 px between x 695 and the grid at 697 is the column
+             separator: the screen bg shows through. -->
         <control type="list" id="500">
-            <posx>535</posx>
-            <posy>360</posy>
-            <width>150</width>
-            <!-- 6 rows * 107px row height (row budget: 1080 - 300 strip -
-                 60 header - 60 hint bar, see _VISIBLE_ROWS in guide.py). -->
-            <height>642</height>
+            <posx>519</posx>
+            <posy>367</posy>
+            <width>176</width>
+            <height>560</height>
             <onleft>500</onleft>
             <onright>500</onright>
             <onup>500</onup>
             <ondown>500</ondown>
             <onback>9000</onback>
             <scrolltime>0</scrolltime>
-            <itemlayout width="150" height="107">
+            <itemlayout width="176" height="80">
+                <control type="image">
+                    <posx>0</posx>
+                    <posy>0</posy>
+                    <width>176</width>
+                    <height>78</height>
+                    <texture>white.png</texture>
+                    <colordiffuse>ff13171a</colordiffuse>
+                </control>
                 <control type="image">
                     <posx>0</posx>
                     <posy>0</posy>
                     <width>4</width>
-                    <height>107</height>
+                    <height>78</height>
                     <texture>white.png</texture>
-                    <colordiffuse>ff3a6ea5</colordiffuse>
+                    <colordiffuse>ff1e96e6</colordiffuse>
                     <visible>String.IsEqual(ListItem.Property(playing),1)</visible>
                 </control>
                 <control type="label">
-                    <posx>12</posx>
+                    <posx>20</posx>
                     <posy>0</posy>
-                    <width>76</width>
-                    <height>107</height>
+                    <width>70</width>
+                    <height>78</height>
                     <label>$INFO[ListItem.Property(number)]</label>
                     <font>font12</font>
                     <textcolor>ffcccccc</textcolor>
@@ -927,28 +939,27 @@
                     <aligny>center</aligny>
                 </control>
                 <control type="image">
-                    <posx>90</posx>
-                    <posy>30</posy>
-                    <width>48</width>
-                    <height>48</height>
-                    <aspectratio>keep</aspectratio>
-                    <texture fallback="channel-placeholder.png">$INFO[ListItem.Property(logo)]</texture>
-                    <visible>!String.IsEmpty(ListItem.Property(logo))</visible>
+                    <posx>92</posx>
+                    <posy>7</posy>
+                    <width>76</width>
+                    <height>64</height>
+                    <texture>white.png</texture>
+                    <colordiffuse>ff2d3134</colordiffuse>
                 </control>
                 <control type="image">
-                    <posx>90</posx>
-                    <posy>30</posy>
-                    <width>48</width>
-                    <height>48</height>
-                    <texture>white.png</texture>
-                    <colordiffuse>ff2a2a2a</colordiffuse>
-                    <visible>String.IsEmpty(ListItem.Property(logo))</visible>
+                    <posx>98</posx>
+                    <posy>13</posy>
+                    <width>64</width>
+                    <height>52</height>
+                    <aspectratio>keep</aspectratio>
+                    <texture>$INFO[ListItem.Property(logo)]</texture>
+                    <visible>!String.IsEmpty(ListItem.Property(logo))</visible>
                 </control>
                 <control type="label">
-                    <posx>82</posx>
-                    <posy>30</posy>
-                    <width>64</width>
-                    <height>48</height>
+                    <posx>92</posx>
+                    <posy>7</posy>
+                    <width>76</width>
+                    <height>64</height>
                     <label>$INFO[ListItem.Property(initials)]</label>
                     <font>font10</font>
                     <textcolor>ffffffff</textcolor>
@@ -957,29 +968,52 @@
                     <visible>String.IsEmpty(ListItem.Property(logo))</visible>
                 </control>
             </itemlayout>
-            <focusedlayout width="150" height="107">
+            <!-- Focused row: in the Channel column zone the cell takes the
+                 full focus fill; in the grid zone only the cursor cell is
+                 blue, so the channel cell gets a lighter fill and the
+                 accent bar (guide_zone is set by GuideWindow._apply_zone). -->
+            <focusedlayout width="176" height="80">
                 <control type="image">
                     <posx>0</posx>
                     <posy>0</posy>
-                    <width>150</width>
-                    <height>105</height>
+                    <width>176</width>
+                    <height>78</height>
                     <texture>white.png</texture>
-                    <colordiffuse>ff3a6ea5</colordiffuse>
+                    <colordiffuse>ff126cb5</colordiffuse>
+                    <visible>!String.IsEqual(Window.Property(guide_zone),grid)</visible>
+                </control>
+                <control type="image">
+                    <posx>0</posx>
+                    <posy>0</posy>
+                    <width>176</width>
+                    <height>78</height>
+                    <texture>white.png</texture>
+                    <colordiffuse>ff1b2125</colordiffuse>
+                    <visible>String.IsEqual(Window.Property(guide_zone),grid)</visible>
                 </control>
                 <control type="image">
                     <posx>0</posx>
                     <posy>0</posy>
                     <width>4</width>
-                    <height>107</height>
+                    <height>78</height>
+                    <texture>white.png</texture>
+                    <colordiffuse>ff1e96e6</colordiffuse>
+                    <visible>String.IsEqual(Window.Property(guide_zone),grid)</visible>
+                </control>
+                <control type="image">
+                    <posx>0</posx>
+                    <posy>0</posy>
+                    <width>4</width>
+                    <height>78</height>
                     <texture>white.png</texture>
                     <colordiffuse>ffffffff</colordiffuse>
-                    <visible>String.IsEqual(ListItem.Property(playing),1)</visible>
+                    <visible>!String.IsEqual(Window.Property(guide_zone),grid) + String.IsEqual(ListItem.Property(playing),1)</visible>
                 </control>
                 <control type="label">
-                    <posx>12</posx>
+                    <posx>20</posx>
                     <posy>0</posy>
-                    <width>76</width>
-                    <height>107</height>
+                    <width>70</width>
+                    <height>78</height>
                     <label>$INFO[ListItem.Property(number)]</label>
                     <font>font12</font>
                     <textcolor>ffffffff</textcolor>
@@ -987,28 +1021,27 @@
                     <aligny>center</aligny>
                 </control>
                 <control type="image">
-                    <posx>90</posx>
-                    <posy>30</posy>
-                    <width>48</width>
-                    <height>48</height>
-                    <aspectratio>keep</aspectratio>
-                    <texture fallback="channel-placeholder.png">$INFO[ListItem.Property(logo)]</texture>
-                    <visible>!String.IsEmpty(ListItem.Property(logo))</visible>
+                    <posx>92</posx>
+                    <posy>7</posy>
+                    <width>76</width>
+                    <height>64</height>
+                    <texture>white.png</texture>
+                    <colordiffuse>ff2d3134</colordiffuse>
                 </control>
                 <control type="image">
-                    <posx>90</posx>
-                    <posy>30</posy>
-                    <width>48</width>
-                    <height>48</height>
-                    <texture>white.png</texture>
-                    <colordiffuse>ff1f3d5c</colordiffuse>
-                    <visible>String.IsEmpty(ListItem.Property(logo))</visible>
+                    <posx>98</posx>
+                    <posy>13</posy>
+                    <width>64</width>
+                    <height>52</height>
+                    <aspectratio>keep</aspectratio>
+                    <texture>$INFO[ListItem.Property(logo)]</texture>
+                    <visible>!String.IsEmpty(ListItem.Property(logo))</visible>
                 </control>
                 <control type="label">
-                    <posx>82</posx>
-                    <posy>30</posy>
-                    <width>64</width>
-                    <height>48</height>
+                    <posx>92</posx>
+                    <posy>7</posy>
+                    <width>76</width>
+                    <height>64</height>
                     <label>$INFO[ListItem.Property(initials)]</label>
                     <font>font10</font>
                     <textcolor>ffffffff</textcolor>
@@ -1019,17 +1052,9 @@
             </focusedlayout>
         </control>
 
-        <control type="image">
-            <posx>683</posx>
-            <posy>360</posy>
-            <width>2</width>
-            <height>642</height>
-            <texture>white.png</texture>
-            <colordiffuse>ff3a3a3a</colordiffuse>
-        </control>
-
-        <!-- Remote-hint bar (issue #56): sits directly under the last
-             channel row (966..1046), a pill-icon + key + verb per slot,
+        <!-- Remote-hint bar (issue #56): x 519-1912, 8 px under the last
+             channel row (y 935-1015, _HINT_BAR_Y), no background; a
+             pill-icon + key + verb per slot,
              spaced by one flat horizontal grouplist (Kodi grouplists do
              not size to nested-grouplist children, so slots are direct
              children here: icon group, key/verb label, spacer image;
@@ -1037,19 +1062,11 @@
              (and its spacer) collapses instead of leaving a gap). -->
         <control type="group">
             <visible>!String.IsEmpty(Window.Property(hint_bar))</visible>
-            <control type="image">
-                <posx>535</posx>
-                <posy>1006</posy>
-                <width>1385</width>
-                <height>74</height>
-                <texture>white.png</texture>
-                <colordiffuse>ff181818</colordiffuse>
-            </control>
             <control type="grouplist">
-                <posx>535</posx>
-                <posy>1006</posy>
-                <width>1385</width>
-                <height>74</height>
+                <posx>519</posx>
+                <posy>935</posy>
+                <width>1393</width>
+                <height>80</height>
                 <orientation>horizontal</orientation>
                 <itemgap>8</itemgap>
                 <align>center</align>
