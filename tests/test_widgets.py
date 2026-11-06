@@ -213,6 +213,122 @@ def test_favourites_read_airing_and_next_programmes(tmp_path):
         conn.close()
 
 
+# -- on_now over the database -------------------------------------------------
+
+def _set_number(conn, pid, key, number, hidden=0):
+    conn.execute(
+        "INSERT INTO channel_override (provider_id, channel_key, number, hidden) VALUES (?, ?, ?, ?)",
+        (pid, key, number, hidden))
+
+
+def _ids(tiles):
+    return [int(t['properties']['kodimate.channel_id']) for t in tiles]
+
+
+def test_on_now_lists_only_channels_with_a_programme_airing_now(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        airing = _channel_row(conn, pid, 'a', 'Airing', 1, epg='a.au')
+        starts_now = _channel_row(conn, pid, 's', 'StartsNow', 2, epg='s.au')
+        _channel_row(conn, pid, 'e', 'EndedAtNow', 3, epg='e.au')
+        _channel_row(conn, pid, 'l', 'Later', 4, epg='l.au')
+        _channel_row(conn, pid, 'n', 'NoEpg', 5)
+        _epg(conn, pid, 'a.au', '2026-11-06T10:00:00Z', '2026-11-06T11:00:00Z', 'Match')
+        _epg(conn, pid, 's.au', '2026-11-06T10:15:00Z', '2026-11-06T10:45:00Z', 'Fresh')
+        _epg(conn, pid, 'e.au', '2026-11-06T09:00:00Z', '2026-11-06T10:15:00Z', 'Over')
+        _epg(conn, pid, 'l.au', '2026-11-06T10:16:00Z', '2026-11-06T11:00:00Z', 'Soon')
+
+        tiles = widgets.on_now(conn, NOW, STRINGS, tz=UTC)
+
+        assert _ids(tiles) == [airing, starts_now]
+        assert [t['label'] for t in tiles] == ['Match', 'Fresh']
+        assert tiles[0]['resume'] == (900, 3600)
+        assert tiles[0]['path'] == widgets.play_path(airing)
+    finally:
+        conn.close()
+
+
+def test_on_now_excludes_hidden_stale_disabled_and_deleted(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        off = _provider(conn, enabled=0)
+        gone = _provider(conn, deleted_at='2026-11-01T00:00:00Z')
+        shown = _channel_row(conn, pid, 'a', 'Shown', 1, epg='x.au')
+        _channel_row(conn, pid, 'h', 'Hidden', 2, epg='x.au')
+        _channel_row(conn, pid, 's', 'Stale', 3, epg='x.au', stale_since='2026-11-01T00:00:00Z')
+        _channel_row(conn, off, 'd', 'Disabled', 1, epg='x.au')
+        _channel_row(conn, gone, 'g', 'Deleted', 1, epg='x.au')
+        _set_number(conn, pid, 'h', None, hidden=1)
+        for provider in (pid, off, gone):
+            _epg(conn, provider, 'x.au', '2026-11-06T10:00:00Z', '2026-11-06T11:00:00Z', 'On')
+
+        assert _ids(widgets.on_now(conn, NOW, STRINGS, tz=UTC)) == [shown]
+    finally:
+        conn.close()
+
+
+def test_on_now_programme_must_come_from_the_channels_own_provider(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        mine = _provider(conn)
+        other = _provider(conn)
+        _channel_row(conn, mine, 'a', 'Alpha', 1, epg='x.au')
+        _epg(conn, mine, 'x.au', '2026-11-06T08:00:00Z', '2026-11-06T09:00:00Z', 'Earlier')
+        _epg(conn, other, 'x.au', '2026-11-06T10:00:00Z', '2026-11-06T11:00:00Z', 'Elsewhere')
+        assert widgets.on_now(conn, NOW, STRINGS, tz=UTC) == []
+    finally:
+        conn.close()
+
+
+def test_on_now_is_in_channel_number_order_across_providers(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        first = _provider(conn)
+        second = _provider(conn)
+        # Numbers from position: first provider 1, 2; second provider 1, 2;
+        # an override moves 'z' to the front. Ties go in list order.
+        a1 = _channel_row(conn, first, 'a', 'A1', 1, epg='x.au')
+        a2 = _channel_row(conn, first, 'z', 'A2', 2, epg='x.au')
+        b1 = _channel_row(conn, second, 'b', 'B1', 1, epg='x.au')
+        b2 = _channel_row(conn, second, 'c', 'B2', 2, epg='x.au')
+        _set_number(conn, first, 'z', 0)
+        for provider in (first, second):
+            _epg(conn, provider, 'x.au', '2026-11-06T10:00:00Z', '2026-11-06T11:00:00Z', 'On')
+
+        tiles = widgets.on_now(conn, NOW, STRINGS, tz=UTC)
+
+        assert _ids(tiles) == [a2, a1, b1, b2]
+        assert [t['label2'] for t in tiles] == ['0 A2', '1 A1', '1 B1', '2 B2']
+    finally:
+        conn.close()
+
+
+def test_on_now_is_capped_at_fifty_lowest_numbers(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        ids = [_channel_row(conn, pid, 'k%d' % n, 'Ch %d' % n, n, epg='x.au') for n in range(60, 0, -1)]
+        _epg(conn, pid, 'x.au', '2026-11-06T10:00:00Z', '2026-11-06T11:00:00Z', 'On')
+
+        tiles = widgets.on_now(conn, NOW, STRINGS, tz=UTC)
+
+        assert len(tiles) == widgets.ON_NOW_LIMIT == 50
+        assert _ids(tiles) == list(reversed(ids))[:50]
+    finally:
+        conn.close()
+
+
+def test_on_now_with_nothing_airing_is_empty(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        _channel_row(conn, _provider(conn), 'a', 'Alpha', 1, epg='x.au')
+        assert widgets.on_now(conn, NOW, STRINGS, tz=UTC) == []
+    finally:
+        conn.close()
+
+
 # -- recent -------------------------------------------------------------------
 
 def test_recent_lists_last_watched_newest_first_with_tile_content(tmp_path):

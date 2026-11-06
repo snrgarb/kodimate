@@ -21,8 +21,10 @@ NOW = datetime(2026, 11, 6, 10, 15, 0)
     ('?reload=123', ('root',)),
     ('?widget=favourites', ('widget', 'favourites')),
     ('?widget=favourites&reload=42', ('widget', 'favourites')),
+    ('?widget=on_now', ('widget', 'on_now')),
     ('?widget=recent', ('widget', 'recent')),
     ('?widget=nope', ('unknown',)),
+    ('?action=open', ('open',)),
     ('?action=play&channel=12', ('play', '12')),
     ('?action=guide&channel=12', ('guide', '12')),
     ('?action=play', ('play', '')),
@@ -195,40 +197,6 @@ def test_widget_with_no_database_yet_is_an_empty_directory(profile):
     assert not os.path.exists(os.path.join(str(profile), 'kodimate.db'))
 
 
-def test_recent_widget_lists_last_watched_newest_first(profile):
-    conn = db.open_db(os.path.join(str(profile), 'kodimate.db'))
-    pid = _provider(conn)
-    a = _channel(conn, pid, 'a')
-    b = _channel(conn, pid, 'b')
-    history.record_played(conn, pid, 'a', '2026-11-06T09:00:00Z')
-    history.record_played(conn, pid, 'b', '2026-11-06T09:05:00Z')
-    conn.close()
-
-    plugin.run(['plugin://script.kodimate/', '4', '?widget=recent'], now=NOW, tz=timezone.utc)
-
-    directory = xbmcplugin.directories[4]
-    assert directory['end'] == {'succeeded': True, 'cacheToDisc': False}
-    assert [url for url, _, _ in directory['items']] == [
-        'plugin://script.kodimate/?action=play&channel={0}'.format(b),
-        'plugin://script.kodimate/?action=play&channel={0}'.format(a),
-    ]
-    assert all(is_folder is False for _, _, is_folder in directory['items'])
-
-
-def test_recent_widget_on_a_database_not_yet_migrated_is_an_empty_directory(profile):
-    path = os.path.join(str(profile), 'kodimate.db')
-    conn = db.open_db(path)
-    _channel(conn, _provider(conn), 'a')
-    conn.execute("DROP TABLE channel_history")
-    conn.execute("UPDATE meta SET value = '5' WHERE key = 'schema_version'")
-    conn.close()
-
-    plugin.run(['plugin://script.kodimate/', '4', '?widget=recent'], now=NOW)
-
-    assert xbmcplugin.directories[4]['items'] == []
-    assert xbmcplugin.directories[4]['end']['succeeded'] is True
-
-
 def test_widget_never_writes_the_database(profile):
     _seed_favourite(profile)
     path = os.path.join(str(profile), 'kodimate.db')
@@ -238,12 +206,104 @@ def test_widget_never_writes_the_database(profile):
     conn.close()
 
 
-def test_root_lists_the_favourites_widget_as_a_folder(profile):
+def test_root_lists_open_kodimate_first_then_the_widgets_as_folders(profile):
     plugin.run(['plugin://script.kodimate/', '1', ''])
 
-    [(url, _, is_folder)] = xbmcplugin.directories[1]['items']
-    assert url == 'plugin://script.kodimate/?widget=favourites'
-    assert is_folder is True
+    directory = xbmcplugin.directories[1]
+    assert [(url, item.getLabel(), is_folder) for url, item, is_folder in directory['items']] == [
+        ('plugin://script.kodimate/?action=open', 'String 32157', False),
+        ('plugin://script.kodimate/?widget=favourites', 'String 32039', True),
+        ('plugin://script.kodimate/?widget=on_now', 'String 32155', True),
+        ('plugin://script.kodimate/?widget=recent', 'String 32156', True),
+    ]
+    assert directory['end'] == {'succeeded': True, 'cacheToDisc': False}
+
+
+def test_root_labels_fall_back_to_english(strings_missing):
+    import xbmcaddon
+    addon = xbmcaddon.Addon()
+    labels = [label for _, label, _ in plugin.root_items(lambda sid: plugin.text(addon, sid))]
+    assert labels == ['Open Kodimate', 'Favourites', 'On now', 'Recent']
+
+
+def test_every_root_path_routes_somewhere():
+    for path, _, _ in plugin.root_items(str):
+        assert plugin.route(plugin.parse_params(path.split('?', 1)[1])) != ('unknown',)
+
+
+# -- open ---------------------------------------------------------------------
+
+def test_open_when_not_running_runs_the_script():
+    calls = _Calls()
+    assert plugin.open_kodimate(False, calls.executed.append, calls.notified.append,
+                                calls.bring_to_front) == 'script'
+    assert calls.executed == ['RunScript(script.kodimate)'] and calls.fronted == 0
+
+
+def test_open_when_running_brings_it_to_the_front():
+    calls = _Calls()
+    assert plugin.open_kodimate(True, calls.executed.append, calls.notified.append,
+                                calls.bring_to_front) == 'front'
+    assert calls.executed == [] and calls.fronted == 1 and calls.notified == []
+
+
+def test_open_when_running_with_no_window_says_so():
+    calls = _Calls(front=False)
+    plugin.open_kodimate(True, calls.executed.append, calls.notified.append, calls.bring_to_front)
+    assert calls.notified == [plugin._STR_ALREADY_RUNNING] and calls.executed == []
+
+
+def test_open_route_runs_the_script_without_a_database(profile):
+    plugin.run(['plugin://script.kodimate/', '4', '?action=open'])
+
+    assert xbmc.executebuiltin_calls == ['RunScript(script.kodimate)']
+    assert xbmcplugin.directories == {}
+    assert not os.path.exists(os.path.join(str(profile), 'kodimate.db'))
+
+
+def test_open_route_brings_a_running_kodimate_forward(profile):
+    home = xbmcgui.Window(10000)
+    home.setProperty('script.kodimate.instance', 'other;{0}'.format(int(time.time())))
+    home.setProperty('script.kodimate.window_stack', '13003')
+
+    plugin.run(['plugin://script.kodimate/', '4', '?action=open'])
+
+    assert xbmc.executebuiltin_calls == ['ActivateWindow(13003)']
+    home.setProperty('script.kodimate.instance', '')
+
+
+# -- on_now and recent through run() ------------------------------------------
+
+def test_on_now_widget_lists_airing_channels(profile):
+    cid = _seed_favourite(profile)
+    conn = db.open_db(os.path.join(str(profile), 'kodimate.db'))
+    conn.execute("UPDATE channel SET epg_channel_id = 'a.au' WHERE id = ?", (cid,))
+    conn.execute("INSERT INTO epg_source (provider_id, url) SELECT provider_id, 'u' FROM channel WHERE id = ?",
+                 (cid,))
+    conn.execute("INSERT INTO programme (epg_source_id, xmltv_channel_id, start, end, title) "
+                 "SELECT id, 'a.au', '2026-11-06T10:00:00Z', '2026-11-06T11:00:00Z', 'Match' FROM epg_source")
+    conn.close()
+
+    plugin.run(['plugin://script.kodimate/', '5', '?widget=on_now'], now=NOW, tz=timezone.utc)
+
+    directory = xbmcplugin.directories[5]
+    assert directory['end'] == {'succeeded': True, 'cacheToDisc': False}
+    [(url, item, is_folder)] = directory['items']
+    assert url == 'plugin://script.kodimate/?action=play&channel={0}'.format(cid)
+    assert is_folder is False
+    assert item.getLabel() == 'Match'
+
+
+def test_on_now_widget_with_no_database_yet_is_empty(profile):
+    plugin.run(['plugin://script.kodimate/', '5', '?widget=on_now'], now=NOW)
+    assert xbmcplugin.directories[5]['items'] == []
+    assert xbmcplugin.directories[5]['end']['succeeded'] is True
+
+
+def test_recent_widget_is_a_successful_directory(profile):
+    _seed_favourite(profile)
+    plugin.run(['plugin://script.kodimate/', '6', '?widget=recent'], now=NOW)
+    assert xbmcplugin.directories[6]['end'] == {'succeeded': True, 'cacheToDisc': False}
 
 
 def test_unknown_request_ends_the_directory_unsuccessfully(profile):
@@ -287,3 +347,37 @@ def test_play_route_for_a_gone_channel_notifies(profile, monkeypatch):
 def test_text_falls_back_to_english_when_strings_are_not_loaded(strings_missing):
     import xbmcaddon
     assert plugin.text(xbmcaddon.Addon(), plugin._STR_NO_INFO) == 'No information'
+
+
+def test_recent_widget_lists_last_watched_newest_first(profile):
+    conn = db.open_db(os.path.join(str(profile), 'kodimate.db'))
+    pid = _provider(conn)
+    a = _channel(conn, pid, 'a')
+    b = _channel(conn, pid, 'b')
+    history.record_played(conn, pid, 'a', '2026-11-06T09:00:00Z')
+    history.record_played(conn, pid, 'b', '2026-11-06T09:05:00Z')
+    conn.close()
+
+    plugin.run(['plugin://script.kodimate/', '4', '?widget=recent'], now=NOW, tz=timezone.utc)
+
+    directory = xbmcplugin.directories[4]
+    assert directory['end'] == {'succeeded': True, 'cacheToDisc': False}
+    assert [url for url, _, _ in directory['items']] == [
+        'plugin://script.kodimate/?action=play&channel={0}'.format(b),
+        'plugin://script.kodimate/?action=play&channel={0}'.format(a),
+    ]
+    assert all(is_folder is False for _, _, is_folder in directory['items'])
+
+
+def test_recent_widget_on_a_database_not_yet_migrated_is_an_empty_directory(profile):
+    path = os.path.join(str(profile), 'kodimate.db')
+    conn = db.open_db(path)
+    _channel(conn, _provider(conn), 'a')
+    conn.execute("DROP TABLE channel_history")
+    conn.execute("UPDATE meta SET value = '5' WHERE key = 'schema_version'")
+    conn.close()
+
+    plugin.run(['plugin://script.kodimate/', '4', '?widget=recent'], now=NOW)
+
+    assert xbmcplugin.directories[4]['items'] == []
+    assert xbmcplugin.directories[4]['end']['succeeded'] is True

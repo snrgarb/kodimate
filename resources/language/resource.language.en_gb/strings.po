@@ -607,3 +607,15 @@ msgstr ""
 msgctxt "#32148"
 msgid "Channel not available"
 msgstr ""
+
+msgctxt "#32155"
+msgid "On now"
+msgstr ""
+
+msgctxt "#32156"
+msgid "Recent"
+msgstr ""
+
+msgctxt "#32157"
+msgid "Open Kodimate"
+msgstr ""

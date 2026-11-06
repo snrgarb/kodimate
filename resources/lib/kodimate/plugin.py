@@ -28,6 +28,9 @@ _STR_ALREADY_RUNNING = 32145
 _STR_FAVOURITES = 32039
 _STR_OPEN_IN_GUIDE = 32147
 _STR_NOT_AVAILABLE = 32148
+_STR_ON_NOW = 32155
+_STR_RECENT = 32156
+_STR_OPEN_KODIMATE = 32157
 
 # English fallbacks: a plugin call can run while Kodi has not loaded this
 # version's strings.po (issue #78); a widget must still read sensibly.
@@ -38,9 +41,21 @@ _FALLBACK = {
     _STR_FAVOURITES: 'Favourites',
     _STR_OPEN_IN_GUIDE: 'Open in Guide',
     _STR_NOT_AVAILABLE: 'Channel not available',
+    _STR_ON_NOW: 'On now',
+    _STR_RECENT: 'Recent',
+    _STR_OPEN_KODIMATE: 'Open Kodimate',
 }
 
-WIDGETS = ('favourites',)
+PLUGIN_OPEN = widgets.PLUGIN_BASE + '?action=open'
+
+# Widget name -> its label in the root listing, in root order. Each name is
+# also the builder's name in kodimate.widgets (see _widget_tiles).
+WIDGETS = (
+    ('favourites', _STR_FAVOURITES),
+    ('on_now', _STR_ON_NOW),
+    ('recent', _STR_RECENT),
+)
+_WIDGET_NAMES = tuple(name for name, _ in WIDGETS)
 
 
 def parse_params(query):
@@ -51,11 +66,14 @@ def parse_params(query):
 def route(params):
     """What a plugin call asks for:
     ('root',) | ('widget', name) | ('play', channel) | ('guide', channel) |
-    ('unknown',). `channel` is the raw string; the handoff checks it."""
+    ('open',) | ('unknown',). `channel` is the raw string; the handoff
+    checks it."""
     if 'widget' in params:
         name = params['widget']
-        return ('widget', name) if name in WIDGETS else ('unknown',)
+        return ('widget', name) if name in _WIDGET_NAMES else ('unknown',)
     action = params.get('action')
+    if action == 'open':
+        return ('open',)
     if action in ('play', 'guide'):
         return (action, params.get('channel', ''))
     if not params or set(params) <= {'reload'}:
@@ -85,6 +103,37 @@ def handoff(action, channel_id, conn, running, execute, notify, bring_to_front):
     return 'front'
 
 
+def open_kodimate(running, execute, notify, bring_to_front):
+    """The root's "Open Kodimate" item: start the script, or bring a
+    running one to the front (as a second RunScript would, without
+    starting a script just to do that). Returns 'script' or 'front'."""
+    if not running:
+        execute('RunScript({0})'.format(ADDON_ID))
+        return 'script'
+    if not bring_to_front():
+        notify(_STR_ALREADY_RUNNING)
+    return 'front'
+
+
+def root_items(label):
+    """The root listing as (path, label, is_folder): "Open Kodimate" first
+    (RunAddon(script.kodimate) and the Video add-ons browser open this
+    root, ADR 0008), then each widget as a folder. `label(string_id)`."""
+    items = [(PLUGIN_OPEN, label(_STR_OPEN_KODIMATE), False)]
+    items.extend((widgets.PLUGIN_BASE + '?widget=' + name, label(string_id), True)
+                 for name, string_id in WIDGETS)
+    return items
+
+
+def _widget_tiles(name, conn, now, strings, tz):
+    """Tiles for widget `name`: kodimate.widgets.<name>(), or none while
+    that widget has no builder yet (Recent before W5, issue #94)."""
+    builder = getattr(widgets, name, None)
+    if conn is None or builder is None:
+        return []
+    return builder(conn, now, strings, tz)
+
+
 def _db_path(addon):
     profile = xbmcvfs.translatePath(addon.getAddonInfo('profile'))
     return os.path.join(profile, 'kodimate.db')
@@ -107,11 +156,11 @@ def _list_item(tile):
     return item
 
 
-def _folder_item(label, path, addon):
+def _root_item(path, label, is_folder, addon):
     item = xbmcgui.ListItem(label, offscreen=True)
     icon = os.path.join(addon.getAddonInfo('path'), 'icon.png')
     item.setArt({'icon': icon, 'thumb': icon})
-    return (path, item, True)
+    return (path, item, is_folder)
 
 
 def _end(handle, succeeded):
@@ -135,9 +184,19 @@ def run(argv, now=None, tz=None):
 
     if kind == 'root':
         xbmcplugin.setContent(handle, 'videos')
-        xbmcplugin.addDirectoryItems(handle, [_folder_item(
-            text(addon, _STR_FAVOURITES), widgets.PLUGIN_BASE + '?widget=favourites', addon)])
+        xbmcplugin.addDirectoryItems(handle, [
+            _root_item(path, label, is_folder, addon)
+            for path, label, is_folder in root_items(lambda string_id: text(addon, string_id))])
         _end(handle, True)
+        return
+
+    if kind == 'open':
+        def notify_open(string_id):
+            xbmcgui.Dialog().notification('Kodimate', text(addon, string_id))
+
+        outcome = open_kodimate(ipc.instance_running(), xbmc.executebuiltin, notify_open,
+                                ipc.bring_to_front)
+        log.log("Kodimate plugin: open: {0}".format(outcome))
         return
 
     if kind == 'unknown':
@@ -150,7 +209,7 @@ def run(argv, now=None, tz=None):
     try:
         if kind == 'widget':
             now = now or datetime.now(timezone.utc).replace(tzinfo=None, microsecond=0)
-            tiles = widgets.favourites(conn, now, _strings(addon), tz) if conn is not None else []
+            tiles = _widget_tiles(target[1], conn, now, _strings(addon), tz)
             xbmcplugin.setContent(handle, 'videos')
             xbmcplugin.addDirectoryItems(
                 handle, [(tile['path'], _list_item(tile), False) for tile in tiles])
