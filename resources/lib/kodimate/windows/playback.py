@@ -403,8 +403,12 @@ class PlaybackWindow(xbmcgui.WindowXML):
 
     def _stall_position(self):
         """The session's stall watchdog reading (issue #79): Player.Time in
-        seconds, or None when Kodi can't say."""
+        seconds, or None when Kodi can't say. Asks isPlaying() first: Kodi
+        logs "EXCEPTION: Kodi is not playing any media file" for every
+        getTime() made while idle (an external stop), even a caught one."""
         try:
+            if not self.player.isPlaying():
+                return None
             return self.player.getTime()
         except Exception:
             return None

@@ -44,6 +44,11 @@ class FakePlayer(object):
         self.seek_calls = []
         self.pause_calls = 0
         self.other_playing = False
+        self.is_playing = True
+        self.get_time_calls = 0
+
+    def isPlaying(self):
+        return self.is_playing
 
     def play(self, url, headers, mime_type=None, properties=None):
         self.plays.append((url, headers))
@@ -55,6 +60,7 @@ class FakePlayer(object):
         return self.other_playing
 
     def getTime(self):
+        self.get_time_calls += 1
         if self.time_raises:
             raise RuntimeError('no time')
         return self.time
@@ -3314,6 +3320,23 @@ def test_kodimates_own_pause_wins_over_caching(tmp_path):
     _run_frozen(window, 3 * _stall_seconds())
 
     assert window.session.state == 'playing'
+
+
+def test_stall_reading_never_asks_kodi_for_the_time_when_nothing_plays(tmp_path):
+    # Kodi logs "EXCEPTION: Kodi is not playing any media file" for every
+    # getTime() made while idle (e.g. on an external stop), even a caught one.
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.player.is_playing = False
+
+    assert window._stall_position() is None
+    assert window.player.get_time_calls == 0
+
+    window.player.is_playing = True
+    window.player.time = 42
+    assert window._stall_position() == 42
 
 
 # -- replacing an ffmpegdirect stream waits for a full stop (ADR 0007) ---------
