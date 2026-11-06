@@ -80,8 +80,13 @@ class _Target(object):
 
 
 def _attached_player(playing_file=''):
+    # The #77 tests below are about which stop callback answers which stop:
+    # they stop right after play(), so the #80 deferral is off for them (the
+    # #80 tests turn it back on in _deferring_player).
     p = player.KodimatePlayer()
     p.clock = _Clock()
+    p.min_play_to_stop_seconds = 0
+    p.min_replace_to_stop_seconds = 0
     p.getPlayingFile = lambda: playing_file
     target = _Target()
     p.attach(target)
@@ -326,3 +331,313 @@ def test_kodimate_never_stops_another_addons_playback(monkeypatch):
     p.stop()
 
     assert kodi_stops == []
+
+
+# -- issue #80: never a Stop right after a play (unpatched CB1 Dolby Vision builds) ----
+#
+# A Stop that Kodi's main thread handles while the VideoPlayer thread is still
+# opening the input stream deadlocks unpatched CB1 builds for good. So
+# Kodimate sends no stop until the play() has resolved (onAVStarted,
+# onPlayBackError, onPlayBackStopped/Ended) or MIN_PLAY_TO_STOP_SECONDS have
+# passed, and none within MIN_REPLACE_TO_STOP_SECONDS of a replace.
+
+class _Scheduler(object):
+    def __init__(self, clock):
+        self.clock = clock
+        self.pending = []
+
+    def __call__(self, delay, fn):
+        entry = {'due': self.clock.value + delay, 'fn': fn, 'cancelled': False}
+        self.pending.append(entry)
+        return _SchedulerHandle(entry)
+
+    def advance(self, seconds):
+        self.clock.value += seconds
+        due = [e for e in self.pending if not e['cancelled'] and e['due'] <= self.clock.value + 1e-9]
+        self.pending = [e for e in self.pending if e not in due and not e['cancelled']]
+        for entry in due:
+            entry['fn']()
+
+    def live(self):
+        return [e for e in self.pending if not e['cancelled']]
+
+
+class _SchedulerHandle(object):
+    def __init__(self, entry):
+        self._entry = entry
+
+    def cancel(self):
+        self._entry['cancelled'] = True
+
+
+def _deferring_player(monkeypatch, playing_file=''):
+    import xbmc
+    kodi_stops = []
+    monkeypatch.setattr(xbmc.Player, 'stop', lambda self: kodi_stops.append(round(p.clock.value, 6)))
+    p, target = _attached_player(playing_file=playing_file)
+    p.min_play_to_stop_seconds = player.MIN_PLAY_TO_STOP_SECONDS
+    p.min_replace_to_stop_seconds = player.MIN_REPLACE_TO_STOP_SECONDS
+    p.scheduler = _Scheduler(p.clock)
+    p.sleep = lambda seconds: p.scheduler.advance(seconds)
+    return p, target, kodi_stops
+
+
+def test_a_stop_right_after_play_waits_until_min_play_to_stop_seconds(monkeypatch):
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    p.clock.value += 0.3
+
+    p.stop()
+
+    assert kodi_stops == []
+    p.scheduler.advance(player.MIN_PLAY_TO_STOP_SECONDS - 0.3 - 0.01)
+    assert kodi_stops == []
+    p.scheduler.advance(0.01)
+    assert kodi_stops == [100.0 + player.MIN_PLAY_TO_STOP_SECONDS]
+
+
+def test_a_deferred_stop_goes_out_as_soon_as_av_starts(monkeypatch):
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    p.stop()
+    p.clock.value += 1.5
+
+    p.onAVStarted()
+
+    assert kodi_stops == [101.5]
+    assert p.scheduler.live() == []
+
+
+def test_a_deferred_stop_still_gets_its_stop_confirmation(monkeypatch):
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    p.stop()
+    p.scheduler.advance(player.MIN_PLAY_TO_STOP_SECONDS)
+
+    p.onPlayBackStopped()
+
+    assert kodi_stops
+    assert target.events == ['stopped']
+
+
+def test_a_deferred_stop_answered_late_still_counts_from_when_it_was_sent(monkeypatch):
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    p.stop()
+    p.scheduler.advance(player.MIN_PLAY_TO_STOP_SECONDS)
+    p.clock.value += player.REQUESTED_STOP_GRACE_SECONDS - 1
+
+    p.onPlayBackStopped()
+
+    assert target.events == ['stopped']
+
+
+def test_no_stop_is_sent_once_the_opening_item_failed_on_its_own(monkeypatch):
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    p.stop()
+
+    p.onPlayBackError()
+    p.scheduler.advance(player.MIN_PLAY_TO_STOP_SECONDS)
+
+    assert kodi_stops == []
+    assert target.events == ['error']
+
+
+def test_a_deferred_stop_superseded_by_a_new_play_is_dropped(monkeypatch):
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    p.stop()
+    p.clock.value += 1
+
+    p.play('http://edge.example/2.ts')  # replaces the opening item
+    p.scheduler.advance(10)
+
+    assert kodi_stops == []
+
+
+def test_a_stop_within_min_replace_seconds_of_a_replace_waits(monkeypatch):
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    p.onAVStarted()
+    p.clock.value += 20
+    p.play('http://edge.example/2.ts')  # play over a running item: a replace
+    p.onAVStarted()  # resolved quickly, but the replace window still holds
+    p.clock.value += 0.2
+
+    p.stop()
+
+    assert kodi_stops == []
+    p.scheduler.advance(player.MIN_REPLACE_TO_STOP_SECONDS - 0.2)
+    assert kodi_stops == [120.0 + player.MIN_REPLACE_TO_STOP_SECONDS]
+
+
+def test_a_stop_after_the_play_resolved_goes_out_at_once(monkeypatch):
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    p.clock.value += 0.5
+    p.onAVStarted()
+
+    p.stop()
+
+    assert kodi_stops == [100.5]
+
+
+def test_a_stop_long_after_play_goes_out_at_once(monkeypatch):
+    # e.g. the session's start timeout (30 s) on an open that never resolves
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    p.clock.value += player.MIN_PLAY_TO_STOP_SECONDS
+
+    p.stop()
+
+    assert kodi_stops == [100.0 + player.MIN_PLAY_TO_STOP_SECONDS]
+
+
+def test_a_second_stop_while_one_is_deferred_sends_only_one(monkeypatch):
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    p.stop()
+    p.stop()
+
+    p.scheduler.advance(player.MIN_PLAY_TO_STOP_SECONDS)
+    p.onPlayBackStopped()
+
+    assert len(kodi_stops) == 1
+    assert target.events == ['stopped']
+
+
+def test_a_stopped_callback_answering_an_earlier_stop_does_not_resolve_the_new_play(monkeypatch):
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    p.onAVStarted()
+    p.clock.value += 10
+    p.stop()  # sent at once
+    p.play('http://edge.example/2.ts')
+    p.stop()  # 2.ts still opening: deferred
+
+    p.onPlayBackStopped()  # the answer to 1.ts's stop
+
+    assert len(kodi_stops) == 1
+
+
+def test_flush_waits_out_a_deferred_stop_and_sends_it(monkeypatch):
+    # Script exit: the deferred stop must still go out, from the script's
+    # own thread, before Kodimate ends (no Kodi call from a leftover timer).
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    p.clock.value += 1
+    p.stop()
+
+    p.flush_deferred_stop()
+
+    assert kodi_stops == [100.0 + player.MIN_PLAY_TO_STOP_SECONDS]
+    assert p.scheduler.live() == []
+
+
+def test_flush_with_nothing_deferred_does_nothing(monkeypatch):
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    slept = []
+    p.sleep = slept.append
+
+    p.flush_deferred_stop()
+
+    assert kodi_stops == [] and slept == []
+
+
+def test_module_flush_without_a_player_creates_none(monkeypatch):
+    monkeypatch.setattr(player, '_player', None)
+
+    player.flush_deferred_stop()
+
+    assert player._player is None
+
+
+def test_kodimate_never_stops_another_addons_playback_after_a_deferral(monkeypatch):
+    p, target, kodi_stops = _deferring_player(monkeypatch, playing_file='plugin://plugin.video.other/play/1')
+    p.play('http://edge.example/1.ts')
+    p.onPlayBackStarted()
+    p.stop()  # deferred: still opening
+
+    p.onPlayBackStarted()  # another add-on's item
+    p.scheduler.advance(player.MIN_PLAY_TO_STOP_SECONDS)
+
+    assert kodi_stops == []
+
+
+# -- the deferral seen from a Playback Session (every session stop goes
+# through KodimatePlayer.stop) ------------------------------------------------
+
+def _session_on_real_player(monkeypatch, probe_results=()):
+    from kodimate import playback
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    playing = {'value': True}
+    p.isPlaying = lambda: playing['value']
+    probes = list(probe_results)
+    states = []
+    snapshot = {
+        'channel_key': 'a', 'name': 'Alpha', 'stream_url': 'http://cdn.example/a.ts',
+        'headers': {}, 'number': 1, 'provider_id': 5, 'kind': 'm3u',
+        'stream_format': None, 'allowed_output_formats': None, 'max_connections': None,
+    }
+
+    class _Logger(object):
+        def log(self, msg, level=None):
+            pass
+
+        def debug(self, msg):
+            pass
+
+    session = playback.PlaybackSession(
+        snapshot, p, lambda url, headers: probes.pop(0), p.scheduler, p.clock,
+        lambda *a: None, lambda state, reason: states.append(state),
+        logger=_Logger(), resolver=lambda url, headers: url,
+    )
+    p.attach(session)
+    return session, p, kodi_stops, playing, states
+
+
+def test_aborting_a_session_right_after_its_play_defers_the_kodi_stop(monkeypatch):
+    session, p, kodi_stops, playing, states = _session_on_real_player(monkeypatch)
+    session.start()
+    p.clock.value += 0.3
+
+    session.abort()  # Back / zap 0.3 s after the play
+
+    assert kodi_stops == []
+    p.scheduler.advance(player.MIN_PLAY_TO_STOP_SECONDS - 0.3)
+    assert kodi_stops == [100.0 + player.MIN_PLAY_TO_STOP_SECONDS]
+
+
+def test_a_new_play_right_after_an_abort_replaces_instead_of_stopping(monkeypatch):
+    import xbmc
+    xbmc.play_calls[:] = []
+    session, p, kodi_stops, playing, states = _session_on_real_player(monkeypatch)
+    session.start()
+    p.clock.value += 0.5
+    session.abort()
+    p.clock.value += 1
+
+    p.play('http://cdn.example/b.ts')  # e.g. Number-entry Zapping's next session
+    p.scheduler.advance(10)
+
+    assert kodi_stops == []
+    assert len(xbmc.play_calls) == 2
+
+
+def test_start_timeout_stop_goes_out_at_once_and_its_confirmation_opens_the_next_attempt(monkeypatch):
+    from kodimate import playback
+    import xbmc
+    xbmc.play_calls[:] = []
+    session, p, kodi_stops, playing, states = _session_on_real_player(monkeypatch, probe_results=[503])
+    session.start()
+
+    p.scheduler.advance(playback.START_TIMEOUT_SECONDS)
+
+    assert kodi_stops == [100.0 + playback.START_TIMEOUT_SECONDS]
+    playing['value'] = False
+    p.onPlayBackStopped()  # Kodi's answer to that stop
+    for _ in range(playback.STOP_POLL_SECONDS + playback.STOP_SETTLE_SECONDS):
+        p.scheduler.advance(1)
+    assert len(xbmc.play_calls) == 2  # Attempt 2 opened after the full stop
+    assert states[-1] == 'connecting'

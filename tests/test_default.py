@@ -129,6 +129,20 @@ def test_launch_holds_the_lock_while_running_and_releases_it_on_exit(default_mod
     assert _home().getProperty('script.kodimate.instance') == ''
 
 
+def test_exit_sends_a_stop_still_deferred_by_the_player(default_module, monkeypatch):
+    # Issue #80: a stop held back after a play must still go out before the
+    # script ends, from the script's thread, not from a leftover timer.
+    order = []
+    monkeypatch.setattr(default_module.player, 'flush_deferred_stop', lambda: order.append('flush'))
+    _stub(monkeypatch, default_module, 'GuideWindow')
+    _stub(monkeypatch, default_module, 'ProvidersWindow')
+    monkeypatch.setattr(sys, 'argv', ['default.py'])
+
+    default_module.run()
+
+    assert order == ['flush']
+
+
 def test_lock_is_released_when_a_window_raises(default_module, monkeypatch):
     class _Boom(object):
         @classmethod
