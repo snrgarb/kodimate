@@ -18,7 +18,9 @@ from .base import BaseWindow
 from .catchup_browser import CatchupBrowserWindow
 from .playback import PlaybackWindow
 from .programme_info import ProgrammeInfoDialog
-from .rail import RAIL_LIVETV_ID, RAIL_CATCHUP_ID, RAIL_SETTINGS_ID  # noqa: F401 (re-exported)
+from .rail import (  # noqa: F401 (re-exported)
+    RAIL_LIVETV_ID, RAIL_CATCHUP_ID, RAIL_SETTINGS_ID, RAIL_FAVOURITES_ID, DESTINATION_FAVOURITES,
+)
 
 CHANNEL_LIST_ID = 500
 # Channel panel (issue #88): the header button, the channel rows, and the
@@ -35,25 +37,39 @@ _STR_REMAINING = 32129
 _STR_TODAY = 32130
 _STR_ALL_CHANNELS = 32038
 
-_RAIL_WIDTH = 150
-_PANEL_WIDTH = 385
-_LEFT_COL_WIDTH = 150
-_GRID_X = _RAIL_WIDTH + _PANEL_WIDTH + _LEFT_COL_WIDTH
-_STRIP_HEIGHT = 300
-_HEADER_HEIGHT = 60
-_HINT_BAR_HEIGHT = 60
+# Live TV view geometry, 1080i skin units (docs/spec/live-tv-wireframe-v2.md,
+# "Target layout"). The skin's static rects (rail, Channel panel, list 500,
+# hint bar) mirror these numbers; keep the two in step.
+_SCREEN_WIDTH = 1920
+_SCREEN_HEIGHT = 1080
+_RAIL_WIDTH = 119                                    # x 0-119
+_PANEL_X = 133                                       # Channel panel x 133-503
+_PANEL_WIDTH = 370
+_ZONE_GAP = 16                                       # panel -> Channel column
+_COLUMN_X = _PANEL_X + _PANEL_WIDTH + _ZONE_GAP      # 519
+_COLUMN_WIDTH = 176                                  # Channel column x 519-695
+_COLUMN_SEPARATOR = 2                                # column -> grid
+_GRID_X = _COLUMN_X + _COLUMN_WIDTH + _COLUMN_SEPARATOR  # 697
+_GRID_RIGHT = _SCREEN_WIDTH - 8                      # 1912
+_GRID_WIDTH = _GRID_RIGHT - _GRID_X                  # 1215
+_HEADER_Y = 311                                      # time header y 311-367
+_HEADER_HEIGHT = 56
+_GRID_Y = _HEADER_Y + _HEADER_HEIGHT                 # first row's top, 367
+_ROW_HEIGHT = 80                                     # D2b
+_HINT_BAR_GAP = 8                                    # last row -> hint bar
+_HINT_BAR_HEIGHT = 80
 _HINT_SLOT_COUNT = 5
-_ROW_HEIGHT = 107
-_GRID_WIDTH = 1920 - _GRID_X
 _POOL_COLS = 28  # real EPG data can pack ~24 short programmes into a 3h window
 
-# Visible row count derives from the height left over below the strip, the
-# sticky time header and the remote-hint bar, replacing guide.VISIBLE_ROWS's
-# fixed constant.
-_VISIBLE_ROWS = guide.visible_rows(1080 - _STRIP_HEIGHT - _HEADER_HEIGHT - _HINT_BAR_HEIGHT, _ROW_HEIGHT)
+# Visible row count derives from the height left over below the time
+# header, the gap and the remote-hint bar (7 rows at 80 px), replacing
+# guide.VISIBLE_ROWS's fixed constant.
+_VISIBLE_ROWS = guide.visible_rows(
+    _SCREEN_HEIGHT - _GRID_Y - _HINT_BAR_GAP - _HINT_BAR_HEIGHT, _ROW_HEIGHT)
+_HINT_BAR_Y = _GRID_Y + _VISIBLE_ROWS * _ROW_HEIGHT + _HINT_BAR_GAP  # 935
 
 _STRIP_PROGRESS_FILL_ID = 531
-_STRIP_PROGRESS_WIDTH = 300  # matches the skin's row-3 progress track width
+_STRIP_PROGRESS_WIDTH = 372  # matches the skin's row-3 progress track width
 
 _HEADER_SLOTS = 6  # 3 hours in 30-minute slots
 _SLOT_MINUTES = 30
@@ -71,29 +87,46 @@ _HEADER_LABEL_PADDING = 8  # matches the programme cells' title padding
 _HEADER_LABEL_TEXT_INSET = 5
 _HEADER_LABEL_TEXT_WIDTH = 71
 _HEADER_NOW_LABEL_TEXT_WIDTH = 60
+# The time header's band and day label span the Channel column and the
+# timeline; their x comes from the grid geometry, set from Python.
+_HEADER_BAND_ID = 518
+_HEADER_DATE_LABEL_ID = 519
+_HEADER_DATE_INSET = 13
 
 _NOW_BADGE_IMAGE_ID = 516
 _NOW_BADGE_LABEL_ID = 517
-_NOW_BADGE_WIDTH = 80
-_NOW_BADGE_Y = _STRIP_HEIGHT
+_NOW_BADGE_WIDTH = 64
+_NOW_BADGE_HEIGHT = 30
+# Vertically centred in the time header row.
+_NOW_BADGE_Y = _HEADER_Y + (_HEADER_HEIGHT - _NOW_BADGE_HEIGHT) // 2
+_NOW_LINE_COLOR = 'FFD33133'  # live red, shared with the skin's now badge
 _NOW_TICK_SECONDS = 60
 
 _NOW_LINE_RELPATH = 'resources/skins/Main/media/white.png'
 
-_CELL_COLOR = 'FF2A2A2A'
-_CURSOR_CELL_COLOR = 'FF3A6EA5'
-_PROGRESS_COLOR = 'FF3A6EA5'
+_CELL_COLOR = 'FF1D2022'
+_CURSOR_CELL_COLOR = 'FF116EB9'
+# In-cell progress on every airing cell (D6b), a light variant on the
+# cursor cell so it stays visible on the blue.
+_PROGRESS_COLOR = 'FF2594E7'
+_CURSOR_PROGRESS_COLOR = 'FF96DAFA'
 _PROGRESS_HEIGHT = 4
+_CELL_GAP = 2  # separator between cells and rows: the screen bg shows through
 
-_TEXT_COLOR = 'FFCCCCCC'
+_TEXT_COLOR = 'FFFFFFFF'
 _CURSOR_TEXT_COLOR = 'FFFFFFFF'
 _PAST_TEXT_COLOR = 'FF808080'
 
-_DESC_TEXT_COLOR = 'FF8A8A8A'
-_DESC_CURSOR_TEXT_COLOR = 'FFE0E0E0'
+_DESC_TEXT_COLOR = 'FF9A9EA2'
+_DESC_CURSOR_TEXT_COLOR = 'FFFFFFFF'
 _DESC_PAST_TEXT_COLOR = 'FF606060'
 
-_TITLE_HEIGHT = 40
+# Cell text: title font12 at (x+12, y+10), time font10 at y+44.
+_CELL_TEXT_X = 12
+_TITLE_Y = 10
+_TITLE_HEIGHT = 34
+_TIME_Y = 44
+_TIME_HEIGHT = _ROW_HEIGHT - _TIME_Y - _CELL_GAP - _PROGRESS_HEIGHT
 
 # Real Kodi's xbmcgui module does not export these action-id constants (only
 # xbmcgui.ACTION_MOVE_LEFT/RIGHT/UP/DOWN, ACTION_NAV_BACK, ACTION_PREVIOUS_MENU
@@ -216,7 +249,6 @@ class GuideWindow(BaseWindow):
         # above every cell, including the cursor cell.
         self._create_now_line()
         self._relayout()
-        self.setProperty('rail_selected', 'livetv')
         self._apply_zone()
         self._watcher = ipc.GenerationWatcher(self._on_generation_change)
         if self.scheduler is None:
@@ -231,6 +263,9 @@ class GuideWindow(BaseWindow):
             self.setFocusId(PANEL_LIST_ID if self._panel_mode == guide.PANEL_GROUPS else PANEL_CHANNELS_ID)
         else:
             self.setFocusId(CHANNEL_LIST_ID)
+        # The skin draws the focused row's channel cell per zone: full
+        # focus fill in the column zone, accent bar in the grid zone.
+        self.setProperty('guide_zone', self._zone)
         self._update_hints()
 
     def _panel_focus(self):
@@ -460,10 +495,24 @@ class GuideWindow(BaseWindow):
     def _open_catchup(self):
         self._enter_modal()
         try:
-            self.catchup_cls.open(conn=self.conn)
+            browser = self.catchup_cls.open(conn=self.conn)
         finally:
             self._exit_modal()
+        if getattr(browser, 'destination', None) == DESTINATION_FAVOURITES:
+            self._show_from_rail(RAIL_FAVOURITES_ID, favourites=True)
+            return
         self._apply_zone()
+
+    def _show_from_rail(self, rail_id, favourites):
+        """Rail OK on Guide or Favourites: focus moves to the Channel
+        column; Favourites applies the Favourites filter, and Guide clears
+        it (any other filter is kept)."""
+        self._rail_focus_id = rail_id
+        self._zone = 'column'
+        if favourites == self._favourites:
+            self._apply_zone()
+            return
+        self._apply_filter({'provider_id': None, 'group_id': None, 'favourites': favourites})
 
     def _open_settings(self):
         self._enter_modal()
@@ -476,6 +525,9 @@ class GuideWindow(BaseWindow):
         self._apply_zone()
 
     def onClick(self, control_id):
+        if control_id in (RAIL_LIVETV_ID, RAIL_FAVOURITES_ID):
+            self._show_from_rail(control_id, favourites=control_id == RAIL_FAVOURITES_ID)
+            return
         if control_id == RAIL_CATCHUP_ID:
             self._rail_focus_id = control_id
             self._open_catchup()
@@ -671,6 +723,7 @@ class GuideWindow(BaseWindow):
             provider_id=self._provider_id, providers=provider_rows,
         )
         self.setProperty('guide_filter', label)
+        self.setProperty('rail_selected', 'favourites' if self._favourites else 'livetv')
 
     def _selected_panel_row(self):
         position = self.getControl(PANEL_LIST_ID).getSelectedPosition()
@@ -831,12 +884,12 @@ class GuideWindow(BaseWindow):
             row_pool = []
             row_progress = []
             for _col in range(_POOL_COLS):
-                image = xbmcgui.ControlImage(0, 0, 1, _ROW_HEIGHT - 2, self._tex_cell)
+                image = xbmcgui.ControlImage(0, 0, 1, _ROW_HEIGHT - _CELL_GAP, self._tex_cell)
                 image.setColorDiffuse(_CELL_COLOR)
                 progress = xbmcgui.ControlImage(0, 0, 1, _PROGRESS_HEIGHT, self._tex_cell)
                 progress.setColorDiffuse(_PROGRESS_COLOR)
                 label = xbmcgui.ControlLabel(0, 0, 1, _TITLE_HEIGHT, '', font='font12')
-                desc_label = xbmcgui.ControlLabel(0, 0, 1, _ROW_HEIGHT - _TITLE_HEIGHT, '', font='font10')
+                desc_label = xbmcgui.ControlLabel(0, 0, 1, _TIME_HEIGHT, '', font='font10')
                 added.append(image)
                 added.append(progress)
                 added.append(label)
@@ -859,10 +912,10 @@ class GuideWindow(BaseWindow):
         # order for Python-created controls) puts it above every cell.
         addon_path = xbmcaddon.Addon().getAddonInfo('path')
         self.now_line = xbmcgui.ControlImage(
-            0, _STRIP_HEIGHT + _HEADER_HEIGHT, 2, _VISIBLE_ROWS * _ROW_HEIGHT,
+            0, _GRID_Y, 2, _VISIBLE_ROWS * _ROW_HEIGHT,
             _abs_path(addon_path, _NOW_LINE_RELPATH))
         self.addControl(self.now_line)
-        self.now_line.setColorDiffuse('FFFF3333')
+        self.now_line.setColorDiffuse(_NOW_LINE_COLOR)
         self._update_now_line()
 
     def _now_line_x(self, now):
@@ -883,7 +936,7 @@ class GuideWindow(BaseWindow):
         visible = x is not None
         self.now_line.setVisible(visible)
         if visible:
-            self.now_line.setPosition(x, _STRIP_HEIGHT + _HEADER_HEIGHT)
+            self.now_line.setPosition(x, _GRID_Y)
             badge_x = self._now_badge_x(x)
             self.getControl(_NOW_BADGE_IMAGE_ID).setPosition(badge_x, _NOW_BADGE_Y)
             self.getControl(_NOW_BADGE_LABEL_ID).setPosition(badge_x, _NOW_BADGE_Y)
@@ -892,6 +945,13 @@ class GuideWindow(BaseWindow):
         now = datetime.utcnow()
         slot = guide.header_now_slot(self._viewport_start, now)
         badge_x = self._now_badge_x(self._now_line_x(now)) if slot is not None else None
+        header_x = _COLUMN_X
+        band = self.getControl(_HEADER_BAND_ID)
+        band.setPosition(header_x, _HEADER_Y)
+        band.setWidth(_GRID_X + _GRID_WIDTH - header_x)
+        date_label = self.getControl(_HEADER_DATE_LABEL_ID)
+        date_label.setPosition(header_x + _HEADER_DATE_INSET, _HEADER_Y)
+        date_label.setWidth(_GRID_X - header_x - _HEADER_DATE_INSET)
         label_xs = guide.header_label_xs(
             self._viewport_start, _GRID_X, _GRID_WIDTH,
             slots=_HEADER_SLOTS, slot_minutes=_SLOT_MINUTES, padding=_HEADER_LABEL_PADDING)
@@ -900,7 +960,7 @@ class GuideWindow(BaseWindow):
             local_t = guide.utc_to_local(t, self._tz)
             self.setProperty('guide_header%d' % i, local_t.strftime('%H:%M'))
             for control_id in (_HEADER_LABEL_IDS[i], _HEADER_NOW_LABEL_IDS[i]):
-                self.getControl(control_id).setPosition(label_xs[i], _STRIP_HEIGHT)
+                self.getControl(control_id).setPosition(label_xs[i], _HEADER_Y)
             # TiviMate hides the time label the now badge sits on rather
             # than leaving it half-covered. The slot holding now shows the
             # white (font12) label, the others the grey one.
@@ -935,7 +995,7 @@ class GuideWindow(BaseWindow):
         now = datetime.utcnow()
         for row, cells in enumerate(self._row_cells):
             row_progress = self._progress_pool[row]
-            y = _STRIP_HEIGHT + _HEADER_HEIGHT + row * _ROW_HEIGHT
+            y = _GRID_Y + row * _ROW_HEIGHT
             for cell in cells:
                 progress_image = row_progress[cell['pool_index']]
                 fraction = guide.cell_progress(cell, now, self._viewport_start,
@@ -982,7 +1042,9 @@ class GuideWindow(BaseWindow):
 
         channel_logo = (row.get('logo_url') or '') if row else ''
         self.setProperty('strip_channel_logo', channel_logo)
-        self.setProperty('strip_image', values['icon'] or channel_logo)
+        # Programme image only: the skin draws the channel logo itself,
+        # centred and never stretched, when there is none.
+        self.setProperty('strip_image', values['icon'])
         self.setProperty('strip_channel_name', row['name'] if row else '')
         self.setProperty('strip_channel_number', str(row['number']) if row else '')
         self.setProperty('strip_title', values['title'])
@@ -1099,7 +1161,7 @@ class GuideWindow(BaseWindow):
                                 layout_cells[0]['title'] = self._no_event_title
                                 layout_cells[0]['secondary'] = l10n.format_localized(self._next_template, hint)
                     window_days = self._window_days_for_channel(channel_index)
-                    y = _STRIP_HEIGHT + _HEADER_HEIGHT + row * _ROW_HEIGHT
+                    y = _GRID_Y + row * _ROW_HEIGHT
                     row_pool = self._pool[row]
                     row_progress = self._progress_pool[row]
                     cursor_cell = guide.resolve_cursor(layout_cells, self._cursor_time) \
@@ -1118,6 +1180,9 @@ class GuideWindow(BaseWindow):
                         if cell_visible:
                             to_show.append((image, label, desc_label))
                         progress_image = row_progress[col]
+                        # Coloured even while hidden: the now tick may show
+                        # it later without a relayout.
+                        progress_image.setColorDiffuse(_CURSOR_PROGRESS_COLOR if is_cursor else _PROGRESS_COLOR)
                         if cell['progress'] is not None:
                             progress_visible = self._set_cell_progress(progress_image, cell, y)
                             if cell_visible and progress_visible:
@@ -1165,28 +1230,28 @@ class GuideWindow(BaseWindow):
         desc_color = self._desc_color_for(cell, state, is_cursor)
         cell_color = _CURSOR_CELL_COLOR if is_cursor else _CELL_COLOR
         x = cell['x'] + _GRID_X
-        width = max(1, cell['width'] - 2)
+        width = max(1, cell['width'] - _CELL_GAP)
         image.setPosition(x, y)
         image.setWidth(width)
-        image.setHeight(_ROW_HEIGHT - 2)
+        image.setHeight(_ROW_HEIGHT - _CELL_GAP)
         image.setColorDiffuse(cell_color)
-        label_x = x + 8
-        label_width = max(1, width - 16)
-        label.setPosition(label_x, y)
+        label_x = x + _CELL_TEXT_X
+        label_width = max(1, width - 2 * _CELL_TEXT_X)
+        label.setPosition(label_x, y + _TITLE_Y)
         label.setWidth(label_width)
         label.setHeight(_TITLE_HEIGHT)
         label.setLabel(_colored(self._cell_title(cell, state), text_color))
-        desc_label.setPosition(label_x, y + _TITLE_HEIGHT)
+        desc_label.setPosition(label_x, y + _TIME_Y)
         desc_label.setWidth(label_width)
-        desc_label.setHeight(_ROW_HEIGHT - _TITLE_HEIGHT)
+        desc_label.setHeight(_TIME_HEIGHT)
         time_range = self._cell_secondary(cell)
         desc_label.setLabel(_colored(time_range, desc_color) if time_range else '')
         return True
 
     def _set_cell_progress(self, progress_image, cell, y):
-        width = max(1, int((cell['width'] - 2) * cell['progress']))
+        width = max(1, int((cell['width'] - _CELL_GAP) * cell['progress']))
         x = cell['x'] + _GRID_X
-        progress_image.setPosition(x, y + _ROW_HEIGHT - 2 - _PROGRESS_HEIGHT)
+        progress_image.setPosition(x, y + _ROW_HEIGHT - _CELL_GAP - _PROGRESS_HEIGHT)
         progress_image.setWidth(width)
         return True
 
@@ -1275,6 +1340,7 @@ class GuideWindow(BaseWindow):
         new_state = self._state_for_cell(new_cell, window_days, now)
         old_pool = self._pool[row][old_cell['pool_index']]
         old_pool[0].setColorDiffuse(_CELL_COLOR)
+        self._progress_pool[row][old_cell['pool_index']].setColorDiffuse(_PROGRESS_COLOR)
         old_pool[1].setLabel(_colored(
             self._cell_title(old_cell, old_state), self._label_color_for(old_cell, old_state, False)
         ))
@@ -1283,6 +1349,7 @@ class GuideWindow(BaseWindow):
         old_pool[2].setLabel(_colored(old_time_range, old_desc_color) if old_time_range else '')
         new_pool = self._pool[row][new_cell['pool_index']]
         new_pool[0].setColorDiffuse(_CURSOR_CELL_COLOR)
+        self._progress_pool[row][new_cell['pool_index']].setColorDiffuse(_CURSOR_PROGRESS_COLOR)
         new_pool[1].setLabel(_colored(self._cell_title(new_cell, new_state), _CURSOR_TEXT_COLOR))
         new_time_range = self._cell_secondary(new_cell)
         new_pool[2].setLabel(
@@ -1334,6 +1401,7 @@ class GuideWindow(BaseWindow):
             old_state = self._state_for_cell(old_cell, old_window_days, now)
             old_pool = self._pool[old_row][old_cell['pool_index']]
             old_pool[0].setColorDiffuse(_CELL_COLOR)
+            self._progress_pool[old_row][old_cell['pool_index']].setColorDiffuse(_PROGRESS_COLOR)
             old_pool[1].setLabel(_colored(
                 self._cell_title(old_cell, old_state), self._label_color_for(old_cell, old_state, False)
             ))
@@ -1344,6 +1412,7 @@ class GuideWindow(BaseWindow):
             )
         new_pool = self._pool[new_row][new_cell['pool_index']]
         new_pool[0].setColorDiffuse(_CURSOR_CELL_COLOR)
+        self._progress_pool[new_row][new_cell['pool_index']].setColorDiffuse(_CURSOR_PROGRESS_COLOR)
         new_pool[1].setLabel(_colored(self._cell_title(new_cell, new_state), _CURSOR_TEXT_COLOR))
         new_time_range = self._cell_secondary(new_cell)
         new_pool[2].setLabel(

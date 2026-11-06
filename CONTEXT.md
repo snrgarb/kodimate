@@ -61,7 +61,7 @@ The screen the addon opens into after startup autoplay: an Icon rail, a permanen
 _Avoid_: channel list, home screen, main menu
 
 **Icon rail**:
-The always-visible strip of destinations (Live TV, Catch-up, Settings) at the edge of the Live TV view. Highlights the current destination and never steals focus when the view opens. 150 px wide, icons with labels beneath, never hidden or slid.
+The always-visible strip of destinations (Guide, Catch-up, Favourites, Settings) at the edge of the Live TV view and the Catch-up browser. Guide shows the Live TV view; Favourites shows it with the Favourites filter, focus in the Channel column. Highlights the current destination (a focused item looks different from the selected one) and never steals focus when the view opens. 119 px wide on its own background, icons with labels beneath, never hidden or slid.
 _Avoid_: sidebar, home menu
 
 **Groups panel**:

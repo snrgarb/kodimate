@@ -331,4 +331,4 @@ def test_already_running_string_is_shipped():
     with open(po, encoding='utf-8') as f:
         text = f.read()
     assert 'msgctxt "#32145"\nmsgid "Kodimate is already running"\n' in text
-    assert l10n.newest_string_id(po) == 32145
+    assert l10n.newest_string_id(po) >= 32145

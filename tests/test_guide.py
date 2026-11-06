@@ -944,12 +944,23 @@ def test_next_programme_hint_later_today():
     assert hint == 'Show A (Today 18:30)'
 
 
-def test_next_programme_hint_tomorrow_uses_weekday_abbreviation():
+def test_next_programme_hint_other_day_uses_day_and_month():
+    # Live TV v2 (#86): "(19 Sep 09:00)", not the weekday abbreviation.
     now = datetime(2026, 9, 18, 10, 0)
     after = datetime(2026, 9, 18, 15, 0)
     programmes = [{'start': datetime(2026, 9, 19, 9, 0), 'title': 'Show B'}]
     hint = guide.next_programme_hint(programmes, after, now, today_label='Today', tz=timezone.utc)
-    assert hint == 'Show B (Sat 09:00)'
+    assert hint == 'Show B (19 Sep 09:00)'
+
+
+def test_next_programme_hint_day_is_local():
+    # 23:30 UTC on the 18th is 01:30 on the 19th at UTC+2.
+    now = datetime(2026, 9, 18, 10, 0)
+    after = datetime(2026, 9, 18, 15, 0)
+    programmes = [{'start': datetime(2026, 9, 18, 23, 30), 'title': 'Show D'}]
+    hint = guide.next_programme_hint(programmes, after, now, today_label='Today',
+                                     tz=timezone(timedelta(hours=2)))
+    assert hint == 'Show D (19 Sep 01:30)'
 
 
 def test_next_programme_hint_none_when_no_qualifying_programme():
