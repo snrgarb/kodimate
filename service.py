@@ -1,6 +1,7 @@
 import json
 import os
 import sys
+import time
 
 _ADDON_PATH = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(_ADDON_PATH, 'resources', 'lib'))
@@ -10,7 +11,7 @@ import xbmcaddon
 import xbmcgui
 import xbmcvfs
 
-from kodimate import db, log, refresh
+from kodimate import db, log, refresh, widget_token
 
 _PROP_PREFIX = 'script.kodimate.'
 
@@ -41,6 +42,17 @@ def _notify(generation, provider_ids):
     xbmc.executebuiltin(_notify_builtin(generation, provider_ids))
 
 
+def _widget_token(conn, window, clock=time.time):
+    """WidgetToken publishing to Window(10000).Property(kodimate.widgets),
+    reading the widget snapshot over the service's own connection."""
+    return widget_token.WidgetToken(
+        lambda now: widget_token.snapshot(conn, now),
+        lambda token: window.setProperty(widget_token.PROPERTY, token),
+        clock,
+        last_token=window.getProperty(widget_token.PROPERTY),
+    )
+
+
 def _read_settings(addon):
     try:
         interval = addon.getSettingInt('refresh_interval_hours')
@@ -65,6 +77,7 @@ def run():
         settings=_read_settings(addon),
     )
     svc.on_start()
+    token = _widget_token(conn, window)
 
     monitor = xbmc.Monitor()
     try:
@@ -73,6 +86,10 @@ def run():
                 svc.tick()
             except Exception:
                 log.log("Kodimate service tick failed", xbmc.LOGERROR)
+            try:
+                token.tick(svc.generation)
+            except Exception:
+                log.log("Kodimate widget token check failed", xbmc.LOGERROR)
             monitor.waitForAbort(1)
     finally:
         conn.close()
