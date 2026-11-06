@@ -149,6 +149,9 @@ class PlaybackWindow(xbmcgui.WindowXML):
         self._seek_stepper = None
         self._screensaver_inhibited = False
         self._initialised = False
+        # Kodi window id while registered as an open Kodimate window
+        # (issue #83); None before the first onInit and once closed.
+        self._registered_id = None
         # Set (under _lock) once the window is closed or its modal loop
         # ended: from then on no timer or background thread touches it.
         self._closed = False
@@ -213,11 +216,19 @@ class PlaybackWindow(xbmcgui.WindowXML):
         # Kodi runs onInit again each time this window is activated anew
         # (e.g. a second Kodimate launch bringing it back to the front):
         # one Playback Session and one progress thread per window, ever.
-        ipc.publish_current_window()
+        if self._closed:
+            # Kodi keeps a closed window while its Python object lives, and
+            # can still activate it (issue #83). Nothing runs here any more:
+            # put the open Kodimate windows back instead.
+            self._leave_closed_window()
+            return
         if self._initialised:
             self._on_shown_again()
             return
         self._initialised = True
+        # Only now, not on a later onInit: then another window may already
+        # be the active one (bring_to_front activates several in a row).
+        self._registered_id = ipc.register_current_window()
         if self.player is None:
             self.player = player_module.get_player()
         if self.probe is None:
@@ -356,6 +367,10 @@ class PlaybackWindow(xbmcgui.WindowXML):
     # -- session lifecycle -------------------------------------------------
 
     def _start_new_session(self):
+        if self._closed:
+            # Nothing would drive it: no timers, no progress thread, and
+            # _on_state ignores it (issue #83).
+            return
         self.setProperty('state', 'connecting')
         self.setProperty('status_text', xbmcaddon.Addon().getLocalizedString(_STR_CONNECTING))
         self.setProperty('reason', '')
@@ -1504,6 +1519,8 @@ class PlaybackWindow(xbmcgui.WindowXML):
 
     def onClick(self, control_id):
         with self._lock:
+            if self._closed:
+                return
             if control_id == GROUPS_LIST_ID:
                 if not self._list_open:
                     return
@@ -1586,9 +1603,20 @@ class PlaybackWindow(xbmcgui.WindowXML):
         xbmcgui.ACTION_PAUSE, xbmcgui.ACTION_PLAYER_PLAY, xbmcgui.ACTION_PLAYER_PLAYPAUSE,
     )
 
+    def _leave_closed_window(self):
+        """This window has closed but is on screen: bring the open Kodimate
+        windows forward, or go Home when there are none."""
+        if not ipc.bring_to_front():
+            xbmc.executebuiltin('ActivateWindow(Home)')
+
     def onAction(self, action):
         with self._lock:
             action_id = action.getId()
+            if self._closed:
+                # A closed window never starts a session (issue #83).
+                if action_id in (xbmcgui.ACTION_NAV_BACK, xbmcgui.ACTION_PREVIOUS_MENU):
+                    self._leave_closed_window()
+                return
 
             digit = osd.digit_from_action_id(action_id)
             if digit is not None and not self._list_open:
@@ -1742,6 +1770,10 @@ class PlaybackWindow(xbmcgui.WindowXML):
     def _stop_background_work(self):
         """Idempotent; caller holds _lock."""
         self._closed = True
+        # Never brought forward again; the window below becomes the front.
+        window_id, self._registered_id = self._registered_id, None
+        if window_id is not None:
+            ipc.unregister_window(window_id)
         # Never leave a Playback Session or a deferred transition running
         # behind a closed window: either would keep reconnecting / start a
         # new stream with nothing on screen (issue #77).

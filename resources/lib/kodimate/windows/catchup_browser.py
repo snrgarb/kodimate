@@ -49,6 +49,8 @@ class CatchupBrowserWindow(BaseWindow):
                     self._refresh_in_place()
             return
 
+        # Back over the Guide when a second launch brings Kodimate forward.
+        self._register_open()
         self._modal_depth = 0
         self._render_pending = False
         self._closed = False
@@ -114,11 +116,20 @@ class CatchupBrowserWindow(BaseWindow):
         self._render_programmes()
 
     def close(self):
-        with self._lock:
+        self._stop_background_work()
+        super(CatchupBrowserWindow, self).close()
+
+    def _after_modal(self):
+        self._stop_background_work()
+
+    def _stop_background_work(self):
+        """Idempotent."""
+        lock = getattr(self, '_lock', None) or threading.RLock()
+        with lock:
             self._closed = True
+            self._unregister_open()
             if getattr(self, '_watcher', None) is not None:
                 self._watcher.stop()
-        super(CatchupBrowserWindow, self).close()
 
     def onAction(self, action):
         action_id = action.getId()

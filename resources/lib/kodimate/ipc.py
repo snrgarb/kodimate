@@ -136,8 +136,13 @@ class PendingRequests(object):
 # Window(10000) properties are shared between two launches. The running
 # script holds `instance` = "<token>;<heartbeat epoch>", refreshed by a
 # heartbeat thread; a value older than INSTANCE_STALE_SECONDS belongs to a
-# script that died without releasing it. `front_window` is the id of the
-# Kodimate window currently on screen, for a second launch to bring forward.
+# script that died without releasing it.
+#
+# `window_stack` lists the ids of the Kodimate windows that are open, bottom
+# (the Guide) to top (e.g. Playback over it), for a second launch to bring
+# forward (issue #83). A window registers itself on its first onInit and
+# unregisters when it closes. `front_window` is always the top of that list,
+# or empty: it never names a window that has closed.
 
 INSTANCE_STALE_SECONDS = 30
 INSTANCE_HEARTBEAT_SECONDS = 5
@@ -147,6 +152,7 @@ INSTANCE_HEARTBEAT_SECONDS = 5
 INSTANCE_SETTLE_SECONDS = 0.4
 _INSTANCE_KEY = _PREFIX + 'instance'
 _FRONT_WINDOW_KEY = _PREFIX + 'front_window'
+_WINDOW_STACK_KEY = _PREFIX + 'window_stack'
 
 
 class InstanceLock(object):
@@ -187,7 +193,11 @@ class InstanceLock(object):
         # concurrent writer to land first: only the token still there after
         # the settle wins, and the other launch backs off.
         self._sleep(INSTANCE_SETTLE_SECONDS)
-        return self._holder()[0] == self._token
+        if self._holder()[0] != self._token:
+            return False
+        # Windows a dead instance left registered are long gone.
+        _write_window_stack([], self._win())
+        return True
 
     def heartbeat(self):
         if self._holder()[0] == self._token:
@@ -209,26 +219,77 @@ class InstanceLock(object):
         if self._holder()[0] == self._token:
             window = self._win()
             window.setProperty(_INSTANCE_KEY, '')
-            window.setProperty(_FRONT_WINDOW_KEY, '')
+            _write_window_stack([], window)
 
 
-def publish_front_window(window_id, window=None):
-    (window or _default_window()).setProperty(_FRONT_WINDOW_KEY, str(window_id))
+def open_windows(window=None):
+    """Ids of the open Kodimate windows, bottom to top."""
+    raw = (window or _default_window()).getProperty(_WINDOW_STACK_KEY)
+    ids = []
+    for part in raw.split(','):
+        try:
+            ids.append(int(part))
+        except ValueError:
+            pass
+    return ids
 
 
-def publish_current_window(window=None):
-    """Called from a Kodimate window's onInit: it is the one on screen."""
+def _write_window_stack(ids, window):
+    window.setProperty(_WINDOW_STACK_KEY, ','.join(str(i) for i in ids))
+    window.setProperty(_FRONT_WINDOW_KEY, str(ids[-1]) if ids else '')
+
+
+def register_window(window_id, window=None):
+    """A Kodimate window has opened on top of the others."""
+    window = window or _default_window()
+    window_id = int(window_id)
+    ids = [i for i in open_windows(window) if i != window_id]
+    ids.append(window_id)
+    _write_window_stack(ids, window)
+
+
+def unregister_window(window_id, window=None):
+    """A Kodimate window has closed (idempotent)."""
+    window = window or _default_window()
+    ids = open_windows(window)
+    if int(window_id) in ids:
+        _write_window_stack([i for i in ids if i != int(window_id)], window)
+
+
+def register_current_window(window=None):
+    """Called from a Kodimate window's first onInit, when doModal() has just
+    made it the active window: register it and return its id (None if Kodi
+    can't say). Never on a later onInit: by the time that callback runs,
+    another window may already be active (bring_to_front activates several
+    in a row)."""
     try:
-        publish_front_window(xbmcgui.getCurrentWindowId(), window=window)
+        window_id = int(xbmcgui.getCurrentWindowId())
     except Exception:
-        pass
+        return None
+    register_window(window_id, window=window)
+    return window_id
 
 
 def bring_to_front(window=None, execute=None):
-    """Second launch: activate the running script's window instead of
-    starting another one. False when no window id is published."""
-    window_id = (window or _default_window()).getProperty(_FRONT_WINDOW_KEY)
-    if not window_id:
+    """Second launch: activate the running script's windows instead of
+    starting another one. False when no window is open.
+
+    Every open window is activated, bottom to top, not just the top one.
+    After Home, Kodi's window history is [Home]: ActivateWindow(Playback)
+    alone would make Playback's close() (Kodi's PreviousWindow) go back to
+    Home, stranding the Guide's modal loop off screen (issue #83).
+    Activating the Guide first and then Playback rebuilds the history as
+    [Home, Guide, Playback]. Kodi's ActivateWindow builtin skips a window
+    that is already active."""
+    window = window or _default_window()
+    ids = [str(i) for i in open_windows(window)]
+    if not ids:
+        # A running 0.3.0 script publishes only front_window.
+        legacy = window.getProperty(_FRONT_WINDOW_KEY)
+        ids = [legacy] if legacy else []
+    if not ids:
         return False
-    (execute or xbmc.executebuiltin)('ActivateWindow({0})'.format(window_id))
+    execute = execute or xbmc.executebuiltin
+    for window_id in ids:
+        execute('ActivateWindow({0})'.format(window_id))
     return True

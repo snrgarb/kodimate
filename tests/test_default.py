@@ -135,6 +135,24 @@ def test_second_launch_while_running_opens_nothing_and_brings_the_running_one_fo
     assert _home().getProperty('script.kodimate.instance').startswith('other;')
 
 
+def test_second_launch_after_home_restores_guide_then_playback(
+        default_module, monkeypatch, tmp_path):
+    # issue #83: activating only Playback after Home left Back going Home.
+    import time
+    import xbmc
+    _enabled_provider(tmp_path)
+    _home().setProperty('script.kodimate.instance', 'other;{0}'.format(int(time.time())))
+    default_module.ipc.register_window(13003)
+    default_module.ipc.register_window(13004)
+    xbmc.executebuiltin_calls[:] = []
+    _stub(monkeypatch, default_module, 'GuideWindow')
+    monkeypatch.setattr(sys, 'argv', ['default.py'])
+
+    default_module.run()
+
+    assert xbmc.executebuiltin_calls == ['ActivateWindow(13003)', 'ActivateWindow(13004)']
+
+
 def test_launch_holds_the_lock_while_running_and_releases_it_on_exit(default_module, monkeypatch, tmp_path):
     _enabled_provider(tmp_path)
     seen = []

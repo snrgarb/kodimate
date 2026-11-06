@@ -790,3 +790,36 @@ def test_catchup_channel_header_with_empty_strings_does_not_raise(tmp_path, stri
         assert window.getProperty('catchup_channel') == '0 Alpha · 5'
     finally:
         conn.close()
+
+
+# -- open Kodimate windows (issue #83) ----------------------------------------
+
+def test_catchup_browser_registers_over_the_guide_and_unregisters_on_close(tmp_path, monkeypatch):
+    from kodimate import ipc
+    conn = db.open_db(str(tmp_path / 'kodimate.db'))
+    try:
+        ipc.register_window(13003)
+        monkeypatch.setattr(xbmcgui, '_current_window_id', 13004)
+        window = _window(conn)
+        assert ipc.open_windows() == [13003, 13004]
+
+        window.close()
+
+        assert ipc.open_windows() == [13003]
+        assert xbmcgui.Window(10000).getProperty('script.kodimate.front_window') == '13003'
+    finally:
+        conn.close()
+
+
+def test_catchup_browser_modal_loop_ending_unregisters_it(tmp_path, monkeypatch):
+    from kodimate import ipc
+    conn = db.open_db(str(tmp_path / 'kodimate.db'))
+    try:
+        monkeypatch.setattr(xbmcgui, '_current_window_id', 13004)
+        window = _window(conn)
+
+        window._after_modal()
+
+        assert ipc.open_windows() == []
+    finally:
+        conn.close()

@@ -224,17 +224,29 @@ def test_heartbeat_keeps_the_lock_fresh():
     assert ipc.InstanceLock('b', clock=clock, window=window).acquire() is False
 
 
-def test_release_frees_the_lock_and_the_front_window():
+def test_release_frees_the_lock_and_the_open_windows():
     window, clock = FakeWindow(), _Clock()
     first = ipc.InstanceLock('a', clock=clock, window=window)
     first.acquire()
-    ipc.publish_front_window(13002, window=window)
+    ipc.register_window(13002, window=window)
 
     first.release()
 
     assert window.getProperty('script.kodimate.instance') == ''
     assert window.getProperty('script.kodimate.front_window') == ''
+    assert ipc.open_windows(window=window) == []
     assert ipc.InstanceLock('b', clock=clock, window=window).acquire() is True
+
+
+def test_acquiring_the_lock_forgets_windows_a_dead_instance_left_registered():
+    window, clock = FakeWindow(), _Clock()
+    ipc.InstanceLock('a', clock=clock, window=window).acquire()
+    ipc.register_window(13004, window=window)
+    clock.value += ipc.INSTANCE_STALE_SECONDS + 1
+
+    assert ipc.InstanceLock('b', clock=clock, window=window).acquire() is True
+    assert ipc.open_windows(window=window) == []
+    assert window.getProperty('script.kodimate.front_window') == ''
 
 
 def test_release_never_frees_a_lock_another_instance_now_holds():
@@ -268,15 +280,111 @@ def test_heartbeat_thread_refreshes_and_is_joined_on_release():
     assert thread is not None and not thread.is_alive()
 
 
-def test_bring_to_front_activates_the_published_window():
+# -- open Kodimate windows and bring-to-front (issues #77, #83) ---------------
+
+def test_front_window_names_the_topmost_open_window():
+    window = FakeWindow()
+    ipc.register_window(13003, window=window)
+    assert window.getProperty('script.kodimate.front_window') == '13003'
+
+    ipc.register_window(13004, window=window)
+
+    assert ipc.open_windows(window=window) == [13003, 13004]
+    assert window.getProperty('script.kodimate.front_window') == '13004'
+
+
+def test_a_closing_window_hands_the_front_back_to_the_one_below():
+    window = FakeWindow()
+    ipc.register_window(13003, window=window)
+    ipc.register_window(13004, window=window)
+
+    ipc.unregister_window(13004, window=window)
+
+    assert ipc.open_windows(window=window) == [13003]
+    assert window.getProperty('script.kodimate.front_window') == '13003'
+
+
+def test_the_last_window_closing_clears_the_front_window():
+    window = FakeWindow()
+    ipc.register_window(13003, window=window)
+
+    ipc.unregister_window(13003, window=window)
+
+    assert ipc.open_windows(window=window) == []
+    assert window.getProperty('script.kodimate.front_window') == ''
+
+
+def test_unregistering_twice_or_an_unknown_window_changes_nothing():
+    window = FakeWindow()
+    ipc.register_window(13003, window=window)
+    ipc.register_window(13004, window=window)
+    ipc.unregister_window(13004, window=window)
+
+    ipc.unregister_window(13004, window=window)
+    ipc.unregister_window(13009, window=window)
+
+    assert ipc.open_windows(window=window) == [13003]
+    assert window.getProperty('script.kodimate.front_window') == '13003'
+
+
+def test_registering_a_window_again_moves_it_to_the_top_once():
+    window = FakeWindow()
+    ipc.register_window(13003, window=window)
+    ipc.register_window(13004, window=window)
+
+    ipc.register_window(13003, window=window)
+
+    assert ipc.open_windows(window=window) == [13004, 13003]
+
+
+def test_register_current_window_uses_the_active_kodi_window(monkeypatch):
+    import xbmcgui
+    window = FakeWindow()
+    monkeypatch.setattr(xbmcgui, '_current_window_id', 13005)
+
+    assert ipc.register_current_window(window=window) == 13005
+    assert ipc.open_windows(window=window) == [13005]
+
+
+def test_a_garbled_window_list_reads_as_empty():
+    window = FakeWindow()
+    window.setProperty('script.kodimate.window_stack', 'x,,13003')
+
+    assert ipc.open_windows(window=window) == [13003]
+
+
+def test_bring_to_front_rebuilds_the_whole_stack_bottom_up():
+    # After Home, Kodi's history is just [Home]: activating only Playback
+    # would make Back from it go Home (issue #83). Guide first, then
+    # Playback puts Playback over the Guide in Kodi's window history.
     window, calls = FakeWindow(), []
-    ipc.publish_front_window(13002, window=window)
+    ipc.register_window(13003, window=window)
+    ipc.register_window(13004, window=window)
+
+    assert ipc.bring_to_front(window=window, execute=calls.append) is True
+    assert calls == ['ActivateWindow(13003)', 'ActivateWindow(13004)']
+
+
+def test_bring_to_front_after_playback_closed_activates_only_the_guide():
+    window, calls = FakeWindow(), []
+    ipc.register_window(13003, window=window)
+    ipc.register_window(13004, window=window)
+    ipc.unregister_window(13004, window=window)
+
+    assert ipc.bring_to_front(window=window, execute=calls.append) is True
+    assert calls == ['ActivateWindow(13003)']
+
+
+def test_bring_to_front_falls_back_to_a_front_window_from_an_older_instance():
+    # A 0.3.0 script still running publishes only front_window.
+    window, calls = FakeWindow(), []
+    window.setProperty('script.kodimate.front_window', '13002')
 
     assert ipc.bring_to_front(window=window, execute=calls.append) is True
     assert calls == ['ActivateWindow(13002)']
 
 
-def test_bring_to_front_with_no_published_window_does_nothing():
+def test_bring_to_front_with_no_open_window_does_nothing():
     calls = []
 
     assert ipc.bring_to_front(window=FakeWindow(), execute=calls.append) is False

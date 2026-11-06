@@ -3401,9 +3401,10 @@ def test_reentrant_oninit_rearms_lost_now_tick(tmp_path, monkeypatch):
         conn.close()
 
 
-def test_oninit_publishes_the_guide_as_the_window_to_bring_forward(tmp_path, monkeypatch):
+def test_oninit_registers_the_guide_as_the_window_to_bring_forward(tmp_path, monkeypatch):
     # issue #77: a second Kodimate launch activates this window instead of
-    # starting a second script; Kodi re-runs onInit whenever it is back on top.
+    # starting a second script.
+    from kodimate import ipc
     conn = _conn(tmp_path)
     try:
         pid = _provider(conn)
@@ -3411,11 +3412,63 @@ def test_oninit_publishes_the_guide_as_the_window_to_bring_forward(tmp_path, mon
         monkeypatch.setattr(xbmcgui, '_current_window_id', 13001)
         window = _window(conn)
         assert xbmcgui.Window(10000).getProperty('script.kodimate.front_window') == '13001'
+        assert ipc.open_windows() == [13001]
+        window.close()
+    finally:
+        conn.close()
 
-        xbmcgui.Window(10000).setProperty('script.kodimate.front_window', '13002')
+
+def test_reinit_does_not_register_whatever_window_is_active_then(tmp_path, monkeypatch):
+    # issue #83: bring_to_front activates the Guide and then Playback in a
+    # row; when the Guide's onInit callback runs, Playback may already be
+    # the active window.
+    from kodimate import ipc
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        monkeypatch.setattr(xbmcgui, '_current_window_id', 13001)
+        window = _window(conn)
+        ipc.register_window(13002)
+        monkeypatch.setattr(xbmcgui, '_current_window_id', 13002)
+
         window.onInit()
 
-        assert xbmcgui.Window(10000).getProperty('script.kodimate.front_window') == '13001'
+        assert ipc.open_windows() == [13001, 13002]
+        window.close()
+    finally:
+        conn.close()
+
+
+def test_closing_the_guide_unregisters_it(tmp_path, monkeypatch):
+    from kodimate import ipc
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        monkeypatch.setattr(xbmcgui, '_current_window_id', 13001)
+        window = _window(conn)
+
+        window.close()
+
+        assert ipc.open_windows() == []
+        assert xbmcgui.Window(10000).getProperty('script.kodimate.front_window') == ''
+    finally:
+        conn.close()
+
+
+def test_the_guide_modal_loop_ending_unregisters_it(tmp_path, monkeypatch):
+    from kodimate import ipc
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        monkeypatch.setattr(xbmcgui, '_current_window_id', 13001)
+        window = _window(conn)
+
+        window._after_modal()
+
+        assert ipc.open_windows() == []
     finally:
         conn.close()
 
