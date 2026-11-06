@@ -2538,8 +2538,9 @@ def test_strip_properties_after_init_for_programme_airing_now(tmp_path):
         assert window.getProperty('strip_channel_name') == 'Alpha'
         assert window.getProperty('strip_channel_number') == '0'
         assert window.getProperty('strip_channel_logo') == 'http://x/alpha.png'
-        # No programme icon set on this row -> falls back to the channel logo.
-        assert window.getProperty('strip_image') == 'http://x/alpha.png'
+        # No programme icon on this row: strip_image stays empty and the
+        # skin draws the channel logo itself, centred and not stretched.
+        assert window.getProperty('strip_image') == ''
         assert window.getProperty('strip_title') == 'Current Show'
         assert window.getProperty('strip_description') == 'About the current show'
         assert window.getProperty('strip_live') == '1'
@@ -2883,10 +2884,101 @@ def test_strip_property_names_appear_in_skin():
     for prop in (
         'strip_title', 'strip_live', 'strip_hd', 'strip_catchup',
         'strip_times', 'strip_remaining', 'strip_description',
-        'strip_channel_logo', 'strip_channel_name', 'strip_channel_number', 'strip_date',
+        'strip_channel_logo', 'strip_channel_name', 'strip_date',
     ):
         assert prop in xml_text
     assert 'System.Time' in xml_text
+
+
+def _strip_group():
+    # The strip is the top-level group holding the progress fill (531).
+    root = ET.parse(_SKIN_XML).getroot()
+    for group in root.find('controls').findall('control'):
+        if group.get('type') == 'group' and any(
+                c.get('id') == str(win_guide._STRIP_PROGRESS_FILL_ID) for c in group.iter('control')):
+            return group
+    raise AssertionError('strip group not found')
+
+
+def test_skin_strip_has_no_panel_and_no_placeholder_tiles():
+    strip = _strip_group()
+    diffuses = [c.findtext('colordiffuse') for c in strip.iter('control')]
+    assert 'ff181818' not in diffuses
+    for texture in strip.iter('texture'):
+        assert texture.get('fallback') is None
+    root = ET.parse(_SKIN_XML).getroot()
+    assert root.findtext('backgroundcolor') == 'ff0e0e10'
+
+
+def test_skin_strip_preview_draws_logo_at_most_half_the_slot():
+    strip = _strip_group()
+    images = [c for c in strip.findall('control') if c.get('type') == 'image']
+    preview = images[0]
+    slot_w, slot_h = int(preview.findtext('width')), int(preview.findtext('height'))
+    assert (slot_w, slot_h) == (376, 214)
+    logo = next(c for c in images if 'strip_channel_logo' in (c.findtext('texture') or ''))
+    assert logo.findtext('aspectratio') == 'keep'
+    assert int(logo.findtext('width')) <= slot_w // 2
+    assert int(logo.findtext('height')) <= slot_h // 2
+    # Centred in the slot.
+    assert int(logo.findtext('posx')) - int(preview.findtext('posx')) == (slot_w - int(logo.findtext('width'))) // 2
+    assert int(logo.findtext('posy')) - int(preview.findtext('posy')) == (slot_h - int(logo.findtext('height'))) // 2
+
+
+def test_skin_strip_progress_track_matches_progress_width_constant():
+    strip = _strip_group()
+    fill = next(c for c in strip.iter('control') if c.get('id') == str(win_guide._STRIP_PROGRESS_FILL_ID))
+    track = next(c for c in strip.iter('control')
+                 if c.get('type') == 'image' and c.findtext('posx') == fill.findtext('posx')
+                 and c.get('id') is None)
+    assert int(track.findtext('width')) == win_guide._STRIP_PROGRESS_WIDTH
+
+
+def test_strip_progress_fill_width_scales_to_the_372_px_track(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0, epg_channel_id="x1")
+        eid = _epg_source(conn, pid)
+        now = datetime.utcnow()
+        _programme(conn, eid, "x1", guide.format_iso(now - timedelta(minutes=30)),
+                   guide.format_iso(now + timedelta(minutes=30)), "Current Show")
+        window = _window(conn)
+
+        assert win_guide._STRIP_PROGRESS_WIDTH == 372
+        progress = int(window.getProperty('strip_progress'))
+        fill = window.getControl(win_guide._STRIP_PROGRESS_FILL_ID)
+        assert fill.getWidth() == int(372 * progress / 100.0)
+    finally:
+        conn.close()
+
+
+def test_skin_header_date_label_shares_time_labels_rect_alignment():
+    root = ET.parse(_SKIN_XML).getroot()
+    by_id = {c.get('id'): c for c in root.iter('control') if c.get('id')}
+    date_label = by_id[str(win_guide._HEADER_DATE_LABEL_ID)]
+    for control_id in win_guide._HEADER_LABEL_IDS + win_guide._HEADER_NOW_LABEL_IDS:
+        label = by_id[str(control_id)]
+        for tag in ('posy', 'height', 'aligny'):
+            assert label.findtext(tag) == date_label.findtext(tag), (control_id, tag)
+
+
+def test_skin_now_badge_is_a_red_pill_of_the_badge_size():
+    root = ET.parse(_SKIN_XML).getroot()
+    by_id = {c.get('id'): c for c in root.iter('control') if c.get('id')}
+    image = by_id[str(win_guide._NOW_BADGE_IMAGE_ID)]
+    assert image.findtext('texture') == 'pill.png'
+    assert image.findtext('colordiffuse') == 'ffd33133'
+    for control_id in (win_guide._NOW_BADGE_IMAGE_ID, win_guide._NOW_BADGE_LABEL_ID):
+        control = by_id[str(control_id)]
+        assert int(control.findtext('width')) == win_guide._NOW_BADGE_WIDTH
+        assert int(control.findtext('height')) == win_guide._NOW_BADGE_HEIGHT
+
+
+def test_skin_rounded_textures_exist():
+    media_dir = os.path.join(os.path.dirname(_SKIN_XML), '..', 'media')
+    for name in ('pill.png', 'rounded.png', 'rounded_outline.png'):
+        assert os.path.isfile(os.path.join(media_dir, name)), name
 
 
 # -- EPG grid polish (issue #55) ---------------------------------------------
@@ -2966,10 +3058,50 @@ def test_now_badge_sits_in_time_row_centred_on_now_line(tmp_path, monkeypatch):
 
         badge_image = window.getControl(win_guide._NOW_BADGE_IMAGE_ID)
         badge_label = window.getControl(win_guide._NOW_BADGE_LABEL_ID)
-        assert badge_image.getY() == win_guide._STRIP_HEIGHT
-        assert badge_label.getY() == win_guide._STRIP_HEIGHT
+        assert badge_image.getY() == win_guide._NOW_BADGE_Y
+        assert badge_label.getY() == win_guide._NOW_BADGE_Y
         assert badge_image.getX() == window.now_line.getX() - win_guide._NOW_BADGE_WIDTH // 2
         assert badge_label.getX() == window.now_line.getX() - win_guide._NOW_BADGE_WIDTH // 2
+    finally:
+        conn.close()
+
+
+def test_now_badge_is_vertically_centred_in_the_time_header():
+    assert win_guide._NOW_BADGE_Y == (
+        win_guide._STRIP_HEIGHT + (win_guide._HEADER_HEIGHT - win_guide._NOW_BADGE_HEIGHT) // 2)
+
+
+def test_now_line_is_live_red(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        window = _window(conn)
+
+        assert window.now_line._color_diffuse == 'FFD33133'
+    finally:
+        conn.close()
+
+
+def test_header_band_and_date_label_span_the_channel_column_and_timeline(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        window = _window(conn)
+
+        column_x = win_guide._GRID_X - win_guide._LEFT_COL_WIDTH
+        band = window.getControl(win_guide._HEADER_BAND_ID)
+        date_label = window.getControl(win_guide._HEADER_DATE_LABEL_ID)
+        assert (band.getX(), band.getY()) == (column_x, win_guide._STRIP_HEIGHT)
+        assert band.getWidth() == win_guide._GRID_X + win_guide._GRID_WIDTH - column_x
+        # Same y as the time labels, so (with the skin's shared height and
+        # aligny) the day label sits on their baseline.
+        time_label = window.getControl(win_guide._HEADER_LABEL_IDS[0])
+        assert date_label.getY() == time_label.getY() == win_guide._STRIP_HEIGHT
+        assert date_label.getX() == column_x + win_guide._HEADER_DATE_INSET
+        # The day label ends where the timeline starts.
+        assert date_label.getX() + date_label.getWidth() == win_guide._GRID_X
     finally:
         conn.close()
 
@@ -3734,30 +3866,21 @@ def test_now_badge_never_runs_off_the_right_edge(tmp_path, monkeypatch):
         conn.close()
 
 
-def test_skin_day_label_column_ends_where_the_timeline_starts():
-    root = ET.parse(_SKIN_XML).getroot()
-    for control in root.iter('control'):
-        label = control.find('label')
-        if label is not None and 'strip_date' in (label.text or '') and \
-                control.find('posy') is not None and control.find('posy').text == '300':
-            x = int(control.find('posx').text)
-            width = int(control.find('width').text)
-            assert x + width <= win_guide._GRID_X
-            return
-    pytest.fail('day label not found in the time header')
-
-
-def test_skin_strip_placeholder_tiles_hidden_when_no_channel_is_focused():
-    root = ET.parse(_SKIN_XML).getroot()
-    tiles = [
-        control for control in root.iter('control')
-        if control.find('texture') is not None
-        and ('strip_image' in (control.find('texture').text or '')
-             or 'strip_channel_logo' in (control.find('texture').text or ''))
+def test_skin_strip_preview_images_hidden_without_their_image():
+    # No fallback tiles: with no programme image and no channel logo (or no
+    # Channel focused at all) only the preview's backing shows.
+    strip = _strip_group()
+    previews = [
+        control for control in strip.findall('control')
+        if control.get('type') == 'image'
+        and ('strip_image' in (control.findtext('texture') or '')
+             or 'strip_channel_logo' in (control.findtext('texture') or ''))
     ]
-    assert len(tiles) == 2
-    for tile in tiles:
-        assert '!String.IsEmpty(Window.Property(strip_channel_name))' in tile.find('visible').text
+    assert len(previews) == 2
+    for image in previews:
+        prop = 'strip_image' if 'strip_image' in image.findtext('texture') else 'strip_channel_logo'
+        assert '!String.IsEmpty(Window.Property(%s))' % prop in image.findtext('visible')
+        assert image.find('texture').get('fallback') is None
 
 
 def test_a_modal_loop_that_ends_without_close_stops_the_now_tick(tmp_path):
@@ -3839,18 +3962,18 @@ def test_now_line_uses_the_same_mapping_as_the_header(tmp_path, monkeypatch):
     (32, [1]),
     # Edges measured on the TV (run 2): a grey "HH:MM" label's ink is 71 px
     # wide and starts 5 px into the label; the white now-slot label (font12)
-    # is narrower, 60 px. 30 min = 205.8 px, badge 80 px centred.
+    # is narrower, 60 px. 30 min = 205.8 px, badge 64 px centred.
     # The badge leaving the white now-slot label (its right edge, 60 px):
-    (16 + 18 / 60.0, [0]),      # badge's left edge still on the hh:00 ink
-    (16 + 24 / 60.0, []),       # 16:24 past: clear of it
-    (17.9, []),                 # was still hidden with the grey 71 px width
-    (46 + 18 / 60.0, [1]),      # same for the hh:30 label once it is the now slot
-    (46 + 26 / 60.0, []),
+    (15 + 12 / 60.0, [0]),      # badge's left edge still on the hh:00 ink
+    (15 + 18 / 60.0, []),       # 15:18 past: clear of it
+    (17.9, []),
+    (45 + 12 / 60.0, [1]),      # same for the hh:30 label once it is the now slot
+    (45 + 18 / 60.0, []),
     # The badge reaching the next, grey label (71 px):
-    (26, []),                   # 4:00 before hh:30: not yet on its ink
-    (26 + 10 / 60.0, [1]),      # 3:50 before: badge reaches the hh:30 ink
-    (56 + 6 / 60.0, []),
-    (56 + 12 / 60.0, [2]),
+    (27 + 18 / 60.0, []),       # 2:42 before hh:30: not yet on its ink
+    (27 + 24 / 60.0, [1]),      # 2:36 before: badge reaches the hh:30 ink
+    (57 + 18 / 60.0, []),
+    (57 + 24 / 60.0, [2]),
 ])
 def test_now_badge_hides_the_label_it_overlaps(tmp_path, monkeypatch, minutes_past, hidden):
     conn = _conn(tmp_path)
