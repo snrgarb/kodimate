@@ -8,7 +8,7 @@ from kodimate import autoplay, channels, db, playback
 from kodimate.windows.playback import (
     PlaybackWindow, GROUPS_LIST_ID, CHANNELS_LIST_ID, PROGRESS_FILL_ID,
     PROGRAMME_ROW_ID, SEEK_ROW_ID, BTN_REWIND_ID, BTN_PLAYPAUSE_ID,
-    BTN_FASTFORWARD_ID, BTN_LIVE_ID,
+    BTN_FASTFORWARD_ID, BTN_LIVE_ID, IDLE_FOCUS_ID,
 )
 import xbmc
 import xbmcgui
@@ -46,6 +46,7 @@ class FakePlayer(object):
         self.other_playing = False
         self.is_playing = True
         self.get_time_calls = 0
+        self.get_total_time_calls = 0
 
     def isPlaying(self):
         return self.is_playing
@@ -66,6 +67,7 @@ class FakePlayer(object):
         return self.time
 
     def getTotalTime(self):
+        self.get_total_time_calls += 1
         return self.total_time
 
     def seekTime(self, seconds):
@@ -3720,3 +3722,178 @@ def test_failed_session_clears_the_behind_live_badge(tmp_path):
 
     assert window.getProperty('state') == 'failed'
     assert window.getProperty('behind_text') == ''
+
+
+# -- bug G: OK on bare video (bar hidden) only shows the bar -----------------
+
+_CATCHUP = {'start': 0, 'end': 3600, 'now': 3600, 'title': 'Old Show',
+            'start_dt': datetime(2026, 1, 1, 10, 0), 'end_dt': datetime(2026, 1, 1, 11, 0),
+            'catchup_id': None}
+
+
+def _playing_window_bar_hidden(tmp_path, catchup=None):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    if catchup is not None:
+        snapshot['catchup_mode'] = 'shift'
+        catchup = dict(catchup)
+    window = _window(conn, snapshot, osd_hide_seconds=3, catchup=catchup)
+    window.onInit()
+    window.session.on_av_started()
+    window.scheduler.advance(3)
+    assert window.getProperty('bar_visible') == '0'
+    return window
+
+
+@pytest.mark.parametrize('catchup', [None, _CATCHUP])
+def test_hiding_the_bar_moves_focus_to_the_idle_control(tmp_path, catchup):
+    window = _playing_window_bar_hidden(tmp_path, catchup)
+
+    assert window.getFocusId() == IDLE_FOCUS_ID
+
+
+@pytest.mark.parametrize('catchup', [None, _CATCHUP])
+@pytest.mark.parametrize('click_first', [True, False])
+def test_ok_on_bare_video_only_shows_the_bar(tmp_path, catchup, click_first):
+    """One OK reaches both onClick(focused control) and onAction(SELECT);
+    Kodi queues the click first. Neither order may pause."""
+    window = _playing_window_bar_hidden(tmp_path, catchup)
+    focused = window.getFocusId()
+    plays_before = len(window.player.plays)
+
+    if click_first:
+        window.onClick(focused)
+    window.onAction(xbmcgui.Action(xbmcgui.ACTION_SELECT_ITEM))
+    if not click_first:
+        window.onClick(focused)
+
+    assert window.getProperty('bar_visible') == '1'
+    assert window.getProperty('paused') == '0'
+    assert window.player.pause_calls == 0
+    assert window.player.seek_calls == []
+    assert len(window.player.plays) == plays_before
+    assert window.getFocusId() == SEEK_ROW_ID
+
+
+@pytest.mark.parametrize('catchup', [None, _CATCHUP])
+@pytest.mark.parametrize('control_id', [
+    SEEK_ROW_ID, BTN_REWIND_ID, BTN_PLAYPAUSE_ID, BTN_FASTFORWARD_ID, BTN_LIVE_ID,
+    PROGRAMME_ROW_ID,
+])
+def test_click_on_a_bar_control_is_ignored_while_the_bar_is_hidden(tmp_path, catchup, control_id):
+    """Even if focus stayed on a (hidden) bar control, a click on it while
+    the bar is hidden does nothing: the OK only shows the bar."""
+    window = _playing_window_bar_hidden(tmp_path, catchup)
+    window.player.total_time = 100
+    window.player.time = 40
+    window.setProperty('behind_live', '1')
+    plays_before = len(window.player.plays)
+
+    window.onClick(control_id)
+    window.onAction(xbmcgui.Action(xbmcgui.ACTION_SELECT_ITEM))
+
+    assert window.getProperty('bar_visible') == '1'
+    assert window.getProperty('paused') == '0'
+    assert window.getProperty('seek_step') == ''
+    assert window.player.pause_calls == 0
+    assert window.player.seek_calls == []
+    assert len(window.player.plays) == plays_before
+
+
+def test_second_ok_with_bar_visible_on_seek_row_pauses(tmp_path):
+    window = _playing_window_bar_hidden(tmp_path)
+    window.onClick(window.getFocusId())
+    window.onAction(xbmcgui.Action(xbmcgui.ACTION_SELECT_ITEM))
+
+    window.onClick(SEEK_ROW_ID)
+    window.onAction(xbmcgui.Action(xbmcgui.ACTION_SELECT_ITEM))
+
+    assert window.getProperty('paused') == '1'
+    assert window.player.pause_calls == 1
+
+
+def test_pause_action_with_bar_hidden_still_pauses(tmp_path):
+    window = _playing_window_bar_hidden(tmp_path)
+
+    window.onAction(xbmcgui.Action(xbmcgui.ACTION_PLAYER_PLAYPAUSE))
+
+    assert window.getProperty('paused') == '1'
+    assert window.player.pause_calls == 1
+
+
+def test_bar_hiding_while_the_list_is_open_keeps_list_focus(tmp_path):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot, osd_hide_seconds=3)
+    window.onInit()
+    window.session.on_av_started()
+    window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_DOWN))  # seek row -> buttons
+    window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_DOWN))  # buttons -> list
+    assert window.getFocusId() == CHANNELS_LIST_ID
+
+    window._hide_bar()
+
+    assert window.getFocusId() == CHANNELS_LIST_ID
+
+
+@pytest.mark.parametrize('bar_visible, expected_focus', [
+    ('1', SEEK_ROW_ID), ('0', IDLE_FOCUS_ID),
+])
+def test_closing_the_list_moves_focus_off_it(tmp_path, bar_visible, expected_focus):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    window._open_list()
+    window.setProperty('bar_visible', bar_visible)
+
+    window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))
+
+    assert window.getProperty('list_visible') == '0'
+    assert window.getFocusId() == expected_focus
+
+
+# -- bug F2: no Kodi player getter while Kodi plays nothing ------------------
+
+def test_tick_after_kodi_stopped_asks_no_player_time(tmp_path):
+    """Kodi has stopped (external stop) but its onPlayBackStopped callback
+    has not arrived yet: Kodimate's _playing is still True. The 1 Hz tick
+    must not call getTime/getTotalTime, which make Kodi log
+    "EXCEPTION: Kodi is not playing any media file"."""
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    window.player.total_time = 100
+    window.player.time = 40
+    window.player.is_playing = False
+    window.player.get_time_calls = 0
+    window.player.get_total_time_calls = 0
+
+    window._tick()
+    window._update_behind_live()
+
+    assert window.player.get_time_calls == 0
+    assert window.player.get_total_time_calls == 0
+    assert window.getProperty('behind_live') == '0'
+
+
+def test_seek_and_go_live_after_kodi_stopped_ask_no_player_time(tmp_path):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    window.player.is_playing = False
+    window.player.get_time_calls = 0
+    window.player.get_total_time_calls = 0
+
+    window._seek_press(-1)
+    window.scheduler.advance(1)
+    window._go_live()
+    window._stall_position()
+
+    assert window.player.get_time_calls == 0
+    assert window.player.get_total_time_calls == 0

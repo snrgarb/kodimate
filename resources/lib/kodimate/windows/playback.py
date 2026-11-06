@@ -61,6 +61,10 @@ BTN_PLAYPAUSE_ID = 713
 BTN_FASTFORWARD_ID = 714
 BTN_LIVE_ID = 715
 _BUTTON_ROW_IDS = (BTN_REWIND_ID, BTN_PLAYPAUSE_ID, BTN_FASTFORWARD_ID, BTN_LIVE_ID)
+_BAR_CONTROL_IDS = (PROGRAMME_ROW_ID, SEEK_ROW_ID) + _BUTTON_ROW_IDS
+# An invisible, inert button outside the bar: focus parks on it while the
+# bar and the list are hidden, so an OK on bare video clicks nothing (bug G).
+IDLE_FOCUS_ID = 700
 
 _DEFAULT_OSD_HIDE_SECONDS = 3
 _DEFAULT_NUMBER_COMMIT_DELAY = 1.5
@@ -387,15 +391,9 @@ class PlaybackWindow(BaseWindow):
 
     def _stall_position(self):
         """The session's stall watchdog reading (issue #79): Player.Time in
-        seconds, or None when Kodi can't say. Asks isPlaying() first: Kodi
-        logs "EXCEPTION: Kodi is not playing any media file" for every
-        getTime() made while idle (an external stop), even a caught one."""
-        try:
-            if not self.player.isPlaying():
-                return None
-            return self.player.getTime()
-        except Exception:
-            return None
+        seconds, or None when Kodi can't say (nothing plays: see
+        player.read_while_playing)."""
+        return player_module.read_while_playing(self.player, self.player.getTime)
 
     def _stall_paused(self):
         """Paused by the user (never a stall): our own pause, or Kodi's
@@ -1005,20 +1003,16 @@ class PlaybackWindow(BaseWindow):
             pass
 
     def _player_time_seconds(self):
+        # _playing lags Kodi's own stop until onPlayBackStopped arrives;
+        # read_while_playing asks Kodi itself (bug F2).
         if not self._playing:
             return 0
-        try:
-            return self.player.getTime()
-        except Exception:
-            return 0
+        return player_module.read_while_playing(self.player, self.player.getTime, idle=0)
 
     def _player_total_seconds(self):
         if not self._playing:
             return 0
-        try:
-            return self.player.getTotalTime()
-        except Exception:
-            return 0
+        return player_module.read_while_playing(self.player, self.player.getTotalTime, idle=0)
 
     # -- seek stepping / behind-live / pause (issue: OSD transport controls) --
 
@@ -1350,6 +1344,10 @@ class PlaybackWindow(BaseWindow):
         with self._lock:
             self._cancel_hide_timer()
             self.setProperty('bar_visible', '0')
+            if not self._list_open:
+                # Kodi keeps focus on a hidden control and still clicks it on
+                # OK: park focus where a click does nothing (bug G).
+                self.setFocusId(IDLE_FOCUS_ID)
 
     def _cancel_hide_timer(self):
         if self._hide_timer is not None:
@@ -1435,6 +1433,8 @@ class PlaybackWindow(BaseWindow):
     def _close_list(self):
         self._list_open = False
         self.setProperty('list_visible', '0')
+        # Never leave focus on the hidden list (see _hide_bar).
+        self.setFocusId(SEEK_ROW_ID if self.getProperty('bar_visible') == '1' else IDLE_FOCUS_ID)
 
     def _render_groups(self):
         addon = xbmcaddon.Addon()
@@ -1508,6 +1508,12 @@ class PlaybackWindow(BaseWindow):
     def onClick(self, control_id):
         with self._lock:
             if self._closed:
+                return
+            if control_id in _BAR_CONTROL_IDS and self.getProperty('bar_visible') != '1':
+                # Bug G: an OK on bare video reaches onClick for the focused
+                # (hidden) bar control before onAction shows the bar. That
+                # OK only shows the bar; pausing needs the bar on screen or
+                # Kodi's pause/playpause action.
                 return
             if control_id == GROUPS_LIST_ID:
                 if not self._list_open:

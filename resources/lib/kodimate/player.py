@@ -79,6 +79,21 @@ OPEN_STOP_DIALOG_POLL_SECONDS = 0.1
 _KODI_STR_PLAYBACK_FAILED = 16026
 
 
+def read_while_playing(player, read, idle=None):
+    """read() -- one of Kodi's player getters (getTime, getTotalTime,
+    getPlayingFile) -- or `idle` when Kodi plays nothing or the call fails.
+    Asks player.isPlaying() first: Kodi logs "EXCEPTION: Kodi is not playing
+    any media file" for every such getter called while idle, even a caught
+    one, and Kodimate's own playing flags lag Kodi's stop by the ~200 ms
+    until onPlayBackStopped arrives (an external stop)."""
+    try:
+        if not player.isPlaying():
+            return idle
+        return read()
+    except Exception:
+        return idle
+
+
 def _strip_pipe(path):
     return (path or '').split('|', 1)[0]
 
@@ -292,15 +307,8 @@ class KodimatePlayer(xbmc.Player):
         return True
 
     def _playing_file(self):
-        """Kodi's playing file, or '' when nothing plays. Asks isPlaying()
-        first: Kodi logs "EXCEPTION: Kodi is not playing any file" for every
-        getPlayingFile() made while idle, even one the caller catches."""
-        try:
-            if not self.isPlaying():
-                return ''
-            return self.getPlayingFile() or ''
-        except Exception:
-            return ''
+        """Kodi's playing file, or '' when nothing plays."""
+        return read_while_playing(self, self.getPlayingFile, idle='') or ''
 
     def _playing_own_item(self):
         playing = self._playing_file()

@@ -1228,3 +1228,46 @@ def test_a_user_stop_while_the_first_attempt_opens_ends_the_session(monkeypatch)
 
     assert session.state == 'stopped'
     assert len(xbmc.play_calls) == 1
+
+
+# -- read_while_playing (bug F2) ---------------------------------------------
+
+class _Getters(object):
+    def __init__(self, playing, raises=False):
+        self.playing = playing
+        self.raises = raises
+        self.reads = 0
+
+    def isPlaying(self):
+        return self.playing
+
+    def getTime(self):
+        self.reads += 1
+        if self.raises:
+            raise RuntimeError('Kodi is not playing any media file')
+        return 12.5
+
+
+def test_read_while_playing_reads_when_kodi_plays():
+    p = _Getters(playing=True)
+    assert player.read_while_playing(p, p.getTime) == 12.5
+
+
+def test_read_while_playing_never_calls_the_getter_while_idle():
+    p = _Getters(playing=False)
+    assert player.read_while_playing(p, p.getTime, idle=0) == 0
+    assert p.reads == 0
+
+
+def test_read_while_playing_returns_idle_when_the_getter_raises():
+    p = _Getters(playing=True, raises=True)
+    assert player.read_while_playing(p, p.getTime) is None
+
+
+def test_playing_file_asks_no_file_while_idle():
+    real = player.KodimatePlayer()
+    calls = []
+    real.isPlaying = lambda: False
+    real.getPlayingFile = lambda: calls.append(1) or 'x'
+    assert real._playing_file() == ''
+    assert calls == []

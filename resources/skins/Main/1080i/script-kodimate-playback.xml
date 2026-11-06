@@ -27,6 +27,24 @@
             <visible>!String.IsEqual(Window.Property(state),playing)</visible>
         </control>
 
+        <!-- Idle focus (bug G): an invisible, inert button that is always
+             visible to Kodi (a hidden control cannot take focus). Focus parks
+             here while the bar and the list are hidden, so an OK on bare video
+             clicks nothing and only shows the bar. -->
+        <control type="button" id="700">
+            <posx>0</posx>
+            <posy>0</posy>
+            <width>1</width>
+            <height>1</height>
+            <onup>700</onup>
+            <ondown>700</ondown>
+            <onleft>700</onleft>
+            <onright>700</onright>
+            <texturefocus colordiffuse="00ffffff">white.png</texturefocus>
+            <texturenofocus colordiffuse="00ffffff">white.png</texturenofocus>
+            <label></label>
+        </control>
+
         <!-- Top info bar -->
         <control type="group">
             <visible>String.IsEqual(Window.Property(bar_visible),1)</visible>
