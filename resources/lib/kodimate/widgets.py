@@ -6,9 +6,11 @@ turns into a ListItem, so the tile content is tested here without Kodi.
 """
 from datetime import timedelta
 
-from . import channels, guide
+from . import channels, guide, history
 
 PLUGIN_BASE = 'plugin://script.kodimate/'
+
+RECENT_LIMIT = 20
 
 
 def play_path(channel_id):
@@ -130,6 +132,12 @@ def favourites(conn, now, strings, tz=None):
     """Favourites widget: Favourite Channels in Favourite order, excluding
     Hidden, Stale, Disabled and Deleted (like the Guide)."""
     return tiles_for(conn, channels.list_channels(conn, favourites=True), now, strings, tz)
+
+
+def recent(conn, now, strings, tz=None):
+    """Recent widget: the Channels last watched, newest first, at most
+    RECENT_LIMIT, excluding Hidden, Stale, Disabled and Deleted."""
+    return tiles_for(conn, history.recent_channels(conn, RECENT_LIMIT), now, strings, tz)
 
 
 ON_NOW_LIMIT = 50

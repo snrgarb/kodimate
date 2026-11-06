@@ -1,6 +1,6 @@
 from datetime import datetime, timedelta, timezone
 
-from kodimate import db, widgets
+from kodimate import db, history, widgets
 
 UTC = timezone.utc
 NOW = datetime(2026, 11, 6, 10, 15, 0)
@@ -325,5 +325,49 @@ def test_on_now_with_nothing_airing_is_empty(tmp_path):
     try:
         _channel_row(conn, _provider(conn), 'a', 'Alpha', 1, epg='x.au')
         assert widgets.on_now(conn, NOW, STRINGS, tz=UTC) == []
+    finally:
+        conn.close()
+
+
+# -- recent -------------------------------------------------------------------
+
+def test_recent_lists_last_watched_newest_first_with_tile_content(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        a = _channel_row(conn, pid, 'a', 'Alpha', 1, epg='alpha.au')
+        b = _channel_row(conn, pid, 'b', 'Bravo', 2)
+        _channel_row(conn, pid, 'h', 'Hidden', 3)
+        _favourite(conn, pid, 'h', 0, hidden=1)
+        _epg(conn, pid, 'alpha.au', '2026-11-06T10:00:00Z', '2026-11-06T11:00:00Z', 'Now on')
+        history.record_played(conn, pid, 'a', '2026-11-06T09:00:00Z')
+        history.record_played(conn, pid, 'h', '2026-11-06T09:30:00Z')
+        history.record_played(conn, pid, 'b', '2026-11-06T10:00:00Z')
+
+        bravo, alpha = widgets.recent(conn, NOW, STRINGS, tz=UTC)
+
+        assert bravo['path'] == widgets.play_path(b)
+        assert bravo['label'] == 'No information'
+        assert alpha['path'] == widgets.play_path(a)
+        assert alpha['label'] == 'Now on'
+        assert alpha['resume'] == (900, 3600)
+    finally:
+        conn.close()
+
+
+def test_recent_is_capped_at_twenty(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        for n in range(widgets.RECENT_LIMIT + 3):
+            _channel_row(conn, pid, 'k{0}'.format(n), 'C{0}'.format(n), n)
+            history.record_played(conn, pid, 'k{0}'.format(n), '2026-11-06T09:{0:02d}:00Z'.format(n))
+
+        tiles = widgets.recent(conn, NOW, STRINGS, tz=UTC)
+
+        assert widgets.RECENT_LIMIT == 20
+        assert len(tiles) == 20
+        assert tiles[0]['label2'].endswith(' C22')
+        assert tiles[-1]['label2'].endswith(' C3')
     finally:
         conn.close()
