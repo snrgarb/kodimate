@@ -9,6 +9,8 @@ import time
 import xbmc
 import xbmcgui
 
+from . import log
+
 _PREFIX = 'script.kodimate.'
 _WINDOW_ID = 10000
 
@@ -306,3 +308,156 @@ def bring_to_front(window=None, execute=None):
     for window_id in ids:
         execute('ActivateWindow({0})'.format(window_id))
     return True
+
+
+# -- Play and Guide requests to a running Kodimate (issue #91) ---------------
+#
+# A Widget tile selected while Kodimate runs (docs/spec/kodimate-widgets.md):
+# the plugin writes `play_request` = "<play|guide>;<channel id>;<epoch>" and
+# sends `NotifyAll(script.kodimate, play_request)`. The running script's
+# RequestRouter takes the request once (it clears the property) and hands it
+# to its topmost window that handles that kind: a Playback window zaps, the
+# Live TV view plays (Guide's OK) or focuses the Channel. A request older
+# than REQUEST_STALE_SECONDS when it is read is dropped: its tap is long
+# gone (a notification nobody heard, a script that was starting up).
+
+REQUEST_STALE_SECONDS = 10
+REQUEST_KINDS = ('play', 'guide')
+_REQUEST_KEY = _PREFIX + 'play_request'
+_REQUEST_METHOD = 'play_request'
+
+
+def post_request(kind, channel_id, window=None, clock=None, execute=None):
+    """Plugin side: ask the running Kodimate to play ('play') or focus in
+    the Live TV view ('guide') the Channel with table id `channel_id`."""
+    if kind not in REQUEST_KINDS:
+        raise ValueError(kind)
+    window = window or _default_window()
+    window.setProperty(_REQUEST_KEY, '{0};{1};{2:.3f}'.format(
+        kind, int(channel_id), (clock or time.time)()))
+    (execute or xbmc.executebuiltin)('NotifyAll(script.kodimate,{0})'.format(_REQUEST_METHOD))
+
+
+def _read_request(window):
+    """(kind, channel id, posted epoch) of the posted request, or None
+    (nothing posted, or a garbled value)."""
+    parts = window.getProperty(_REQUEST_KEY).split(';')
+    if len(parts) != 3 or parts[0] not in REQUEST_KINDS:
+        return None
+    try:
+        return parts[0], int(parts[1]), float(parts[2])
+    except ValueError:
+        return None
+
+
+def take_request(window=None, clock=None):
+    """Consume the posted request: (kind, channel id) when it is fresh,
+    else None. The property is cleared either way, so a request is acted
+    on at most once and a stale or garbled one never lingers."""
+    window = window or _default_window()
+    if not window.getProperty(_REQUEST_KEY):
+        return None
+    request = _read_request(window)
+    window.setProperty(_REQUEST_KEY, '')
+    if request is None:
+        return None
+    kind, channel_id, posted = request
+    if (clock or time.time)() - posted > REQUEST_STALE_SECONDS:
+        return None
+    return kind, channel_id
+
+
+class RequestWatcher(xbmc.Monitor):
+    """Calls `on_request()` on `NotifyAll(script.kodimate, play_request)`."""
+
+    def __init__(self, on_request):
+        super(RequestWatcher, self).__init__()
+        self._on_request = on_request
+        self._stopped = False
+
+    def onNotification(self, sender, method, data):
+        if self._stopped:
+            return
+        if sender == 'script.kodimate' and method.endswith(_REQUEST_METHOD):
+            self._on_request()
+
+    def stop(self):
+        self._stopped = True
+
+
+class RequestRouter(object):
+    """In the running script: hands each posted request to the topmost open
+    window that handles its kind. Windows add themselves on their first
+    onInit and remove themselves when they close, so the stack mirrors the
+    window stack: Playback (handles 'play') over the Live TV view (handles
+    'play' and 'guide'). A request no open window handles is taken and
+    dropped, and Kodimate is only brought to the front."""
+
+    def __init__(self, window=None, clock=None, front=None, watcher_cls=None):
+        self._window = window
+        self._clock = clock
+        self._front = front
+        self._watcher_cls = watcher_cls or RequestWatcher
+        self._lock = threading.Lock()
+        self._handlers = []
+        self._watcher = None
+
+    def add(self, kinds, callback):
+        """Register `callback(kind, channel_id)` for `kinds` on top of the
+        stack; returns the token for remove()."""
+        token = (tuple(kinds), callback)
+        with self._lock:
+            self._handlers.append(token)
+            if self._watcher is None:
+                self._watcher = self._watcher_cls(self.check)
+        return token
+
+    def remove(self, token):
+        """Idempotent."""
+        with self._lock:
+            if token in self._handlers:
+                self._handlers.remove(token)
+            if not self._handlers and self._watcher is not None:
+                self._watcher.stop()
+                self._watcher = None
+
+    def reset(self):
+        """Forget every handler (tests)."""
+        with self._lock:
+            del self._handlers[:]
+            if self._watcher is not None:
+                self._watcher.stop()
+                self._watcher = None
+
+    @property
+    def watcher(self):
+        return self._watcher
+
+    def check(self):
+        """Take the posted request, if any, and dispatch it. Runs the
+        handler outside the router's lock: the Live TV view's handler opens
+        the Playback window, which blocks until it closes. True when a
+        window got the request."""
+        window = self._window or _default_window()
+        with self._lock:
+            if not self._handlers:
+                return False
+            taken = take_request(window, self._clock)
+            if taken is None:
+                return False
+            kind, channel_id = taken
+            target = None
+            for kinds, callback in reversed(self._handlers):
+                if kind in kinds:
+                    target = callback
+                    break
+        if target is None:
+            log.log('Kodimate: {0} request for channel {1}: no open window handles it'.format(
+                kind, channel_id))
+            (self._front or bring_to_front)()
+            return False
+        target(kind, channel_id)
+        return True
+
+
+request_router = RequestRouter()

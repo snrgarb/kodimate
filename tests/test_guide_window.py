@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from kodimate import autoplay, channels, db, guide
+from kodimate import autoplay, channels, db, guide, ipc
 from kodimate.windows import guide as win_guide
 from kodimate.windows.guide import GuideWindow, CHANNEL_LIST_ID
 import xbmc
@@ -4791,5 +4791,183 @@ def test_cursor_cell_progress_uses_the_light_variant(tmp_path):
 
         window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))  # back onto the airing cell
         assert _progress_colour(window, 'Now show') == 'FF96DAFA'
+    finally:
+        conn.close()
+
+
+# -- issue #91: a Widget's Play or Guide request to the running Kodimate -----
+
+def _post_request(kind, channel_id):
+    """What the plugin does when Kodimate is running, then the running
+    script hearing the NotifyAll."""
+    ipc.post_request(kind, channel_id, execute=lambda cmd: None)
+    ipc.request_router.watcher.onNotification('script.kodimate', 'Other.play_request', '{}')
+
+
+def _activations():
+    return [cmd for cmd in xbmc.executebuiltin_calls if cmd.startswith('ActivateWindow(')]
+
+
+def _selected_key(window):
+    row = window._channel_row_at(window.getControl(CHANNEL_LIST_ID).getSelectedPosition())
+    return row['channel_key']
+
+
+def test_play_request_plays_the_channel_like_the_guides_ok(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        bravo = _channel(conn, pid, "b", "Beta", 1)
+        window, _dialog_cls, playback_cls = _guide_window_with_fakes(conn, None)
+        seen_at_open = {}
+
+        class _Playback(playback_cls):
+            @classmethod
+            def open(cls, **kwargs):
+                seen_at_open['activations'] = _activations()
+                seen_at_open['selected'] = _selected_key(window)
+                return super(_Playback, cls).open(**kwargs)
+
+        window.playback_cls = _Playback
+        del xbmc.executebuiltin_calls[:]
+
+        _post_request('play', bravo)
+
+        assert _Playback.opened_with['snapshot']['channel_key'] == 'b'
+        assert 'catchup' not in _Playback.opened_with
+        # The Live TV view came forward first, on the Channel, so Back from
+        # the Playback window lands here and not Home (issue #83).
+        assert seen_at_open == {'activations': ['ActivateWindow(13000)'], 'selected': 'b'}
+        assert window._zone == 'column'
+    finally:
+        conn.close()
+
+
+def test_guide_request_focuses_the_channel_without_playing(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        bravo = _channel(conn, pid, "b", "Beta", 1)
+        window, _dialog_cls, playback_cls = _guide_window_with_fakes(conn, None)
+        window._zone = 'rail'
+        del xbmc.executebuiltin_calls[:]
+
+        _post_request('guide', bravo)
+
+        assert playback_cls.opened_with is None
+        assert _selected_key(window) == 'b'
+        assert window.getControl(win_guide.PANEL_CHANNELS_ID).getSelectedPosition() == 1
+        assert window._zone == 'column'
+        assert _activations() == ['ActivateWindow(13000)']
+    finally:
+        conn.close()
+
+
+def test_guide_request_for_a_channel_the_filter_hides_shows_all_channels(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        bravo = _channel(conn, pid, "b", "Beta", 1)
+        conn.execute(
+            "INSERT INTO channel_override (provider_id, channel_key, favourite) VALUES (?, 'a', 1)", (pid,))
+        window = GuideWindow('script-kodimate-guide.xml', '/addon', 'Main', '1080i',
+                             conn=conn, favourites=True)
+        window.onInit()
+        assert [row['channel_key'] for row in window._channel_rows] == ['a']
+
+        _post_request('guide', bravo)
+
+        assert window._favourites is False
+        assert _selected_key(window) == 'b'
+    finally:
+        conn.close()
+
+
+def test_play_request_waits_for_the_programme_dialog_then_plays(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0, epg_channel_id="x1")
+        bravo = _channel(conn, pid, "b", "Beta", 1)
+        eid = _epg_source(conn, pid)
+        window, _dialog_cls, playback_cls = _guide_window_with_fakes(conn, None)
+        viewport_start = window._viewport_start
+        _programme(conn, eid, "x1", guide.format_iso(viewport_start),
+                   guide.format_iso(viewport_start + timedelta(hours=1)), "Show A")
+        window._load_programmes()
+        window._zone = 'grid'
+        window._relayout()
+        inside = {}
+
+        class _RequestingDialog(_FakeDialog):
+            result = None
+
+            @classmethod
+            def open(cls, **kwargs):
+                _post_request('play', bravo)
+                inside['opened'] = playback_cls.opened_with
+                return super(_RequestingDialog, cls).open(**kwargs)
+
+        window.dialog_cls = _RequestingDialog
+
+        window.onClick(CHANNEL_LIST_ID)
+
+        assert inside == {'opened': None}  # nothing while the dialog was up
+        assert playback_cls.opened_with['snapshot']['channel_key'] == 'b'
+    finally:
+        conn.close()
+
+
+def test_with_playback_open_a_play_request_goes_to_it_and_a_guide_request_waits(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        bravo = _channel(conn, pid, "b", "Beta", 1)
+        _channel(conn, pid, "c", "Gamma", 2)
+        gamma = conn.execute("SELECT id FROM channel WHERE channel_key = 'c'").fetchone()[0]
+        window, _dialog_cls, _playback_cls = _guide_window_with_fakes(conn, None)
+        zapped = []
+        inside = {}
+
+        class _Playback(object):
+            opened = []
+
+            @classmethod
+            def open(cls, **kwargs):
+                cls.opened.append(kwargs['snapshot']['channel_key'])
+                token = ipc.request_router.add(('play',), lambda kind, cid: zapped.append(cid))
+                _post_request('play', bravo)
+                _post_request('guide', gamma)
+                inside['selected'] = _selected_key(window)
+                ipc.request_router.remove(token)
+                return cls()
+
+        window.playback_cls = _Playback
+
+        window.onClick(CHANNEL_LIST_ID)  # Guide's OK on Alpha
+
+        # One Playback window, which zapped itself: no second one opened.
+        assert _Playback.opened == ['a'] and zapped == [bravo]
+        # The Guide request did not touch playback; the view is on Gamma
+        # once Playback closes.
+        assert inside == {'selected': 'a'}
+        assert _selected_key(window) == 'c'
+    finally:
+        conn.close()
+
+
+def test_a_closed_guide_no_longer_takes_requests(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        window = _window(conn)
+        assert ipc.request_router.watcher is not None
+        window.close()
+        assert ipc.request_router.watcher is None
     finally:
         conn.close()

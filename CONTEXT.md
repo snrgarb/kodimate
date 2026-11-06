@@ -138,6 +138,10 @@ _Avoid_: history, recently played, last watched
 A read-only directory of Channels that Kodimate serves as a plugin source (`plugin://script.kodimate/?widget=...`) for a skin to show as a home-screen row, e.g. Favourites. Each tile shows the Channel's airing Programme (or "No information") with its progress; selecting it hands the Channel to the Kodimate script, which plays it in its own player. A Widget excludes Hidden, Stale, Disabled and Deleted, like the Guide, and never writes or triggers a Refresh (ADR 0008).
 _Avoid_: shelf, row, home menu
 
+**Play request**:
+A Widget tile's hand-off to a Kodimate script that is already running: the plugin posts the Channel in a Window(10000) property and wakes the script with `NotifyAll`. The running script takes it once. A Playback window that is open zaps to the Channel, the way OK in its channel list does. With no Playback window open, the Live TV view plays the Channel as its OK does. Either way the script then comes to the front, and no second Playback Session starts. A **Guide request** ("Open in Guide") is the same hand-off, but the Live TV view only focuses the Channel (switching to All channels if the filter hides it) and playback is not touched. A request more than 10 s old when it is read is ignored. One that arrives while a dialog of Kodimate's is open waits until the dialog closes, as a Refresh does.
+_Avoid_: remote play, deep link
+
 **Zapping**:
 Switching Channels during playback, via up/down navigation or number entry.
 _Avoid_: Channel switching
