@@ -3214,13 +3214,19 @@ def test_zap_off_a_timeshift_stream_does_not_open_while_player_is_busy(tmp_path,
     assert len(window.player.plays) == plays_before + 1
 
 
-def test_zap_off_a_timeshift_stream_that_never_stops_opens_nothing(tmp_path, monkeypatch):
+def test_zap_off_a_timeshift_stream_that_never_stops_fails_unavailable(tmp_path, monkeypatch):
     window, busy, plays_before = _timeshift_zap_pending(tmp_path, monkeypatch)
 
     _run_frozen(window, playback.STOP_WAIT_LIMIT_SECONDS + playback.STOP_POLL_SECONDS)
 
+    # ADR 0007: a stream still busy after the limit fails the session as
+    # Unavailable; Stopped is only for external stops (CONTEXT.md).
+    import xbmcaddon
     assert len(window.player.plays) == plays_before
-    assert window.getProperty('state') == 'stopped'
+    assert window.getProperty('state') == 'failed'
+    assert window.getProperty('reason') == 'unavailable'
+    assert window.getProperty('status_text') == xbmcaddon.Addon().getLocalizedString(32086)
+    assert window.getProperty('list_visible') == '1'
     assert window._pending_transition is None
 
 

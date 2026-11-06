@@ -584,9 +584,9 @@ class PlaybackWindow(xbmcgui.WindowXML):
                 log.log('Playback session replace: outgoing stream still busy after {0:.1f}s; '
                         'not opening a new stream over it'.format(elapsed))
                 self._cancel_pending_transition()
-                self.setProperty('state', 'stopped')
-                self.setProperty('status_text', '')
-                self._show_bar(arm_hide=False)
+                # ADR 0007: Failed (Unavailable), not Stopped -- Stopped is
+                # reserved for external stops (CONTEXT.md).
+                self._on_state('failed', 'unavailable')
                 return
             self._pending_transition_fallback_timer = self.scheduler(
                 playback.STOP_POLL_SECONDS, lambda: self._pending_stop_poll(wait)
