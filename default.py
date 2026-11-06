@@ -12,7 +12,7 @@ import xbmcaddon
 import xbmcgui
 import xbmcvfs
 
-from kodimate import autoplay, db, ipc, l10n, log, providers
+from kodimate import autoplay, db, ipc, l10n, log, player, providers
 from kodimate.windows.guide import GuideWindow
 from kodimate.windows.playback import PlaybackWindow
 from kodimate.windows.providers import ProvidersWindow
@@ -49,7 +49,12 @@ def run():
     try:
         _run_main()
     finally:
-        instance.release()
+        try:
+            # Issue #80: a stop held back right after a play still goes out,
+            # from this thread, before the script ends.
+            player.flush_deferred_stop()
+        finally:
+            instance.release()
 
 
 def _open_db():

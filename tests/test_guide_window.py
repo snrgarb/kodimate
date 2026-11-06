@@ -3605,3 +3605,28 @@ def test_skin_strip_placeholder_tiles_hidden_when_no_channel_is_focused():
     assert len(tiles) == 2
     for tile in tiles:
         assert '!String.IsEmpty(Window.Property(strip_channel_name))' in tile.find('visible').text
+
+
+def test_a_modal_loop_that_ends_without_close_stops_the_now_tick(tmp_path):
+    # 10:46 crash (issue #80 investigation): a Kodimate timer thread called
+    # Control.setPosition after the window was gone. The Guide's now-line
+    # tick re-arms itself, so it must stop however the window went away.
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+
+        class _Guide(GuideWindow):
+            def doModal(self):
+                self.onInit()
+
+        scheduler = FakeScheduler()
+        window = _Guide.open(conn=conn, scheduler=scheduler)
+
+        assert window._closed is True
+        assert scheduler.pending_count() == 0
+        assert window._watcher._stopped is True
+        window._on_now_tick()  # a tick that had already fired
+        assert scheduler.pending_count() == 0
+    finally:
+        conn.close()

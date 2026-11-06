@@ -3357,3 +3357,127 @@ def test_reactivating_the_window_shows_the_osd_bar_again(tmp_path):
     window.scheduler.advance(window.osd_hide_seconds)
     assert window.getProperty('bar_visible') == '0'
     window.close()
+
+
+# -- 10:46 crash (issue #80 investigation): a Kodimate timer thread called
+# Control.setPosition after the window was gone, and Kodi segfaulted. No
+# background thread may touch the window once it closed. ------------------------
+
+def test_timers_already_running_when_the_window_closed_touch_nothing(tmp_path):
+    conn = _conn(tmp_path)
+    provider_id, snapshot = _setup_channel(conn, channel_key='a', name='Alpha')
+    _channel(conn, provider_id, 'b', name='Bravo', position=1)
+    _override_number(conn, provider_id, 'b', 7)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    window._on_digit(7)  # a Number-entry commit is pending
+    in_flight = [e['fn'] for e in window.scheduler._pending if not e['cancelled']]
+    assert in_flight
+
+    window.close()
+    window.getControl(PROGRESS_FILL_ID).setWidth(123)
+    window.setProperty('bar_visible', 'sentinel')
+    for fn in in_flight:  # fired just before close() cancelled them
+        fn()
+
+    assert len(window.player.plays) == 1
+    assert window.getControl(PROGRESS_FILL_ID).getWidth() == 123
+    assert window.getProperty('bar_visible') == 'sentinel'
+
+
+def test_no_timer_is_armed_and_no_state_shown_after_close(tmp_path):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.close()
+    window.setProperty('state', 'sentinel')
+
+    window._on_state('playing', None)  # a session callback racing the close
+    window._show_bar(arm_hide=True)
+
+    assert window.scheduler.pending_count() == 0
+    assert window.getProperty('state') == 'sentinel'
+
+
+def test_progress_tick_skips_rather_than_wait_for_a_busy_window(tmp_path):
+    # close() holds the window lock while it joins the progress thread: a
+    # tick must never block on that lock, and never draws without it.
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    window.getControl(PROGRESS_FILL_ID).setWidth(123)
+    held, release = threading.Event(), threading.Event()
+
+    def holder():
+        with window._lock:
+            held.set()
+            release.wait(5)
+    thread = threading.Thread(target=holder)
+    thread.start()
+    held.wait(5)
+    try:
+        ticker = threading.Thread(target=window._tick)
+        ticker.start()
+        ticker.join(1)
+        assert not ticker.is_alive()
+        assert window.getControl(PROGRESS_FILL_ID).getWidth() == 123
+    finally:
+        release.set()
+        thread.join(5)
+    window.close()
+
+
+def test_catchup_failure_closes_from_a_timer_not_from_the_session_thread(tmp_path):
+    # The failure is reported under the session's lock; closing there would
+    # take the window lock in the opposite order to the UI thread's abort.
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    catchup = {'start': 0, 'end': 3600, 'now': 3600, 'title': 'Old Show',
+               'start_dt': datetime(2026, 1, 1, 10, 0), 'end_dt': datetime(2026, 1, 1, 11, 0),
+               'catchup_id': None}
+    window = _window(conn, snapshot, catchup=catchup,
+                     notify=lambda heading, message: None)
+    session_lock_held_at_close = []
+    real_close = window.close
+
+    def close():
+        session_lock_held_at_close.append(window.session._lock.locked())
+        real_close()
+    window.close = close
+
+    window.onInit()  # this M3U Channel has no Catch-up URL: Failed at once
+    assert window.getProperty('reason') == 'catchup_unavailable'
+    assert session_lock_held_at_close == []
+
+    window.scheduler.advance(0)
+
+    assert session_lock_held_at_close == [False]
+    assert window._stop_event.is_set()
+
+
+def test_a_modal_loop_that_ends_without_close_still_stops_all_background_work(tmp_path):
+    # e.g. Kodi itself takes the window down: nothing may keep running and
+    # touch it after the script ends.
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+
+    class _Window(PlaybackWindow):
+        def doModal(self):
+            self.onInit()
+            self.session.on_av_started()
+
+    kwargs = dict(
+        conn=conn, snapshot=snapshot, player=FakePlayer(), probe=lambda u, h: 200,
+        scheduler=FakeScheduler(), clock=FakeClock(), persist_learned_form=lambda *a: None,
+        osd_hide_seconds=3, number_commit_delay=1.5, seek_steps=[-10, 10], seek_delay_ms=750,
+    )
+    window = _Window.open(**kwargs)
+
+    assert window._closed
+    assert window._stop_event.is_set()
+    assert window.scheduler.pending_count() == 0
+    assert window.player.stop_calls == 1

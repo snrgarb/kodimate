@@ -18,5 +18,14 @@ class BaseWindow(xbmcgui.WindowXML):
     def open(cls, **kwargs):
         path = xbmcaddon.Addon().getAddonInfo('path')
         window = cls(cls.xmlFile, path, cls.theme, cls.res, **kwargs)
-        window.doModal()
+        try:
+            window.doModal()
+        finally:
+            window._after_modal()
         return window
+
+    def _after_modal(self):
+        """The modal loop ended, by close() or not: stop every background
+        thread and timer that could touch this window's controls. Kodi frees
+        them once the script ends, and a call into a freed control
+        segfaults Kodi (the 10:46 crash, issue #80 investigation)."""
