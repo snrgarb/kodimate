@@ -20,6 +20,7 @@ from .. import autoplay, catchup, channels, guide, ipc, l10n, log, osd, playback
 from .. import player as player_module
 from .. import providers
 from . import programme_info
+from .base import BaseWindow
 
 _STR_CONNECTING = 32084
 _STR_RECONNECTING = 32085
@@ -90,10 +91,8 @@ def _epoch(dt):
     return calendar.timegm(dt.utctimetuple())
 
 
-class PlaybackWindow(xbmcgui.WindowXML):
+class PlaybackWindow(BaseWindow):
     xmlFile = 'script-kodimate-playback.xml'
-    theme = 'Main'
-    res = '1080i'
     _tz = None  # override in tests/subclasses to fix the local zone
 
     conn = None
@@ -118,9 +117,7 @@ class PlaybackWindow(xbmcgui.WindowXML):
     upnext_delay = 5
 
     def __init__(self, *args, **kwargs):
-        for key, value in kwargs.items():
-            setattr(self, key, value)
-        super(PlaybackWindow, self).__init__(*args)
+        super(PlaybackWindow, self).__init__(*args, **kwargs)
         self._list_open = False
         self._digits = ''
         self._digit_timer = None
@@ -149,9 +146,6 @@ class PlaybackWindow(xbmcgui.WindowXML):
         self._seek_stepper = None
         self._screensaver_inhibited = False
         self._initialised = False
-        # Kodi window id while registered as an open Kodimate window
-        # (issue #83); None before the first onInit and once closed.
-        self._registered_id = None
         # Set (under _lock) once the window is closed or its modal loop
         # ended: from then on no timer or background thread touches it.
         self._closed = False
@@ -186,16 +180,6 @@ class PlaybackWindow(xbmcgui.WindowXML):
             self.setProperty('channel_logo', self.snapshot.get('logo_url') or '')
             self.setProperty('seekable', '1' if self._catchup_window_days() else '0')
 
-    @classmethod
-    def open(cls, **kwargs):
-        path = xbmcaddon.Addon().getAddonInfo('path')
-        window = cls(cls.xmlFile, path, cls.theme, cls.res, **kwargs)
-        try:
-            window.doModal()
-        finally:
-            window._after_modal()
-        return window
-
     def _schedule(self, delay_seconds, fn):
         """Every window timer goes through here: none is armed once the
         window closed, and one that fires runs under the window lock and
@@ -228,7 +212,7 @@ class PlaybackWindow(xbmcgui.WindowXML):
         self._initialised = True
         # Only now, not on a later onInit: then another window may already
         # be the active one (bring_to_front activates several in a row).
-        self._registered_id = ipc.register_current_window()
+        self._register_open()
         if self.player is None:
             self.player = player_module.get_player()
         if self.probe is None:
@@ -1757,27 +1741,14 @@ class PlaybackWindow(xbmcgui.WindowXML):
         self._abort_current_session()
         self.close()
 
-    def close(self):
-        # Under the window lock: a timer callback already running finishes
-        # first, and every later one sees _closed. Never called from a
-        # session callback, which holds the session lock (see _on_state).
-        with self._lock:
-            self._stop_background_work()
-        super(PlaybackWindow, self).close()
+    # close() and _after_modal() (BaseWindow) stop everything under _lock:
+    # a timer callback already running finishes first, and every later one
+    # sees _closed. close() is never called from a session callback, which
+    # holds the session lock (see _on_state).
 
-    def _after_modal(self):
-        """The modal loop ended, by close() or not (e.g. Kodi took the
-        window down): nothing may keep running and touch it afterwards."""
-        with self._lock:
-            self._stop_background_work()
-
-    def _stop_background_work(self):
-        """Idempotent; caller holds _lock."""
-        self._closed = True
-        # Never brought forward again; the window below becomes the front.
-        window_id, self._registered_id = self._registered_id, None
-        if window_id is not None:
-            ipc.unregister_window(window_id)
+    def _stop_window_work(self):
+        """BaseWindow hook: idempotent; caller holds _lock. The window is
+        already closed and unregistered (the one below becomes the front)."""
         # Never leave a Playback Session or a deferred transition running
         # behind a closed window: either would keep reconnecting / start a
         # new stream with nothing on screen (issue #77).

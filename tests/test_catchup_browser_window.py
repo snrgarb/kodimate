@@ -801,11 +801,11 @@ def test_catchup_browser_registers_over_the_guide_and_unregisters_on_close(tmp_p
         ipc.register_window(13003)
         monkeypatch.setattr(xbmcgui, '_current_window_id', 13004)
         window = _window(conn)
-        assert ipc.open_windows() == [13003, 13004]
+        assert ipc.open_window_ids() == [13003, 13004]
 
         window.close()
 
-        assert ipc.open_windows() == [13003]
+        assert ipc.open_window_ids() == [13003]
         assert xbmcgui.Window(10000).getProperty('script.kodimate.front_window') == '13003'
     finally:
         conn.close()
@@ -820,6 +820,6 @@ def test_catchup_browser_modal_loop_ending_unregisters_it(tmp_path, monkeypatch)
 
         window._after_modal()
 
-        assert ipc.open_windows() == []
+        assert ipc.open_window_ids() == []
     finally:
         conn.close()

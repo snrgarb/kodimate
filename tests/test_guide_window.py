@@ -3512,7 +3512,7 @@ def test_oninit_registers_the_guide_as_the_window_to_bring_forward(tmp_path, mon
         monkeypatch.setattr(xbmcgui, '_current_window_id', 13001)
         window = _window(conn)
         assert xbmcgui.Window(10000).getProperty('script.kodimate.front_window') == '13001'
-        assert ipc.open_windows() == [13001]
+        assert ipc.open_window_ids() == [13001]
         window.close()
     finally:
         conn.close()
@@ -3534,7 +3534,7 @@ def test_reinit_does_not_register_whatever_window_is_active_then(tmp_path, monke
 
         window.onInit()
 
-        assert ipc.open_windows() == [13001, 13002]
+        assert ipc.open_window_ids() == [13001, 13002]
         window.close()
     finally:
         conn.close()
@@ -3551,7 +3551,7 @@ def test_closing_the_guide_unregisters_it(tmp_path, monkeypatch):
 
         window.close()
 
-        assert ipc.open_windows() == []
+        assert ipc.open_window_ids() == []
         assert xbmcgui.Window(10000).getProperty('script.kodimate.front_window') == ''
     finally:
         conn.close()
@@ -3568,7 +3568,7 @@ def test_the_guide_modal_loop_ending_unregisters_it(tmp_path, monkeypatch):
 
         window._after_modal()
 
-        assert ipc.open_windows() == []
+        assert ipc.open_window_ids() == []
     finally:
         conn.close()
 
@@ -3837,12 +3837,20 @@ def test_now_line_uses_the_same_mapping_as_the_header(tmp_path, monkeypatch):
     (20, []),    # hh:20 -- clear of both labels
     (29, [1]),   # hh:29 -- badge reaches into the hh:30 label
     (32, [1]),
-    # Edges measured on the TV (run 2): the "HH:MM" ink is 71 px wide and
-    # starts 5 px into the label; 30 min = 205.8 px, badge 80 px centred.
-    (17.9, [0]),                # badge's left edge still on the hh:00 ink
-    (18 + 10 / 60.0, []),       # 18:10 past: clear of it (hidden too early before)
+    # Edges measured on the TV (run 2): a grey "HH:MM" label's ink is 71 px
+    # wide and starts 5 px into the label; the white now-slot label (font12)
+    # is narrower, 60 px. 30 min = 205.8 px, badge 80 px centred.
+    # The badge leaving the white now-slot label (its right edge, 60 px):
+    (16 + 18 / 60.0, [0]),      # badge's left edge still on the hh:00 ink
+    (16 + 24 / 60.0, []),       # 16:24 past: clear of it
+    (17.9, []),                 # was still hidden with the grey 71 px width
+    (46 + 18 / 60.0, [1]),      # same for the hh:30 label once it is the now slot
+    (46 + 26 / 60.0, []),
+    # The badge reaching the next, grey label (71 px):
     (26, []),                   # 4:00 before hh:30: not yet on its ink
     (26 + 10 / 60.0, [1]),      # 3:50 before: badge reaches the hh:30 ink
+    (56 + 6 / 60.0, []),
+    (56 + 12 / 60.0, [2]),
 ])
 def test_now_badge_hides_the_label_it_overlaps(tmp_path, monkeypatch, minutes_past, hidden):
     conn = _conn(tmp_path)

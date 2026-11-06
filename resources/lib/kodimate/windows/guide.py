@@ -59,10 +59,14 @@ _HEADER_LABEL_IDS = (510, 511, 512, 513, 514, 515)
 _HEADER_NOW_LABEL_IDS = (540, 541, 542, 543, 544, 545)
 _HEADER_LABEL_PADDING = 8  # matches the programme cells' title padding
 # Where an "HH:MM" header label's ink sits, for the badge-overlap rule:
-# measured on the TV (3840x2160, in 1080 skin coordinates) it starts 5 px
-# after the label's x and is 71 px wide (the digits are tabular).
+# measured on the TV (3840x2160, in 1080 skin coordinates) a grey label's
+# starts 5 px after the label's x and is 71 px wide (the digits are
+# tabular). The white now-slot label is font12, smaller: its ink is about
+# 54-60 px wide; 60 keeps the badge from ever half-covering it. Its inset
+# was not measured separately and stays 5 px.
 _HEADER_LABEL_TEXT_INSET = 5
 _HEADER_LABEL_TEXT_WIDTH = 71
+_HEADER_NOW_LABEL_TEXT_WIDTH = 60
 
 _NOW_BADGE_IMAGE_ID = 516
 _NOW_BADGE_LABEL_ID = 517
@@ -312,25 +316,14 @@ class GuideWindow(BaseWindow):
         self._relayout()
         self._render_panel()
 
-    def close(self):
-        self._stop_background_work()
-        super(GuideWindow, self).close()
-
-    def _after_modal(self):
-        self._stop_background_work()
-
-    def _stop_background_work(self):
-        """Idempotent. A tick or notification already waiting on the lock
-        sees _closed and returns without touching a control."""
-        lock = getattr(self, '_lock', None) or threading.RLock()
-        with lock:
-            self._closed = True
-            self._unregister_open()
-            if getattr(self, '_watcher', None) is not None:
-                self._watcher.stop()
-            if getattr(self, '_now_tick_timer', None) is not None:
-                self._now_tick_timer.cancel()
-                self._now_tick_timer = None
+    def _stop_window_work(self):
+        """BaseWindow hook, under _lock: a tick or notification already
+        waiting on the lock sees _closed and touches no control."""
+        if getattr(self, '_watcher', None) is not None:
+            self._watcher.stop()
+        if getattr(self, '_now_tick_timer', None) is not None:
+            self._now_tick_timer.cancel()
+            self._now_tick_timer = None
 
     def onAction(self, action):
         action_id = action.getId()
@@ -788,9 +781,11 @@ class GuideWindow(BaseWindow):
             for control_id in (_HEADER_LABEL_IDS[i], _HEADER_NOW_LABEL_IDS[i]):
                 self.getControl(control_id).setPosition(label_xs[i], _STRIP_HEIGHT)
             # TiviMate hides the time label the now badge sits on rather
-            # than leaving it half-covered.
+            # than leaving it half-covered. The slot holding now shows the
+            # white (font12) label, the others the grey one.
+            text_width = _HEADER_NOW_LABEL_TEXT_WIDTH if i == slot else _HEADER_LABEL_TEXT_WIDTH
             hidden = badge_x is not None and guide.badge_covers_label(
-                label_xs[i] + _HEADER_LABEL_TEXT_INSET, _HEADER_LABEL_TEXT_WIDTH,
+                label_xs[i] + _HEADER_LABEL_TEXT_INSET, text_width,
                 badge_x, _NOW_BADGE_WIDTH)
             self.setProperty('guide_header%d_hidden' % i, 'true' if hidden else '')
         self.setProperty('guide_header_now', str(slot) if slot is not None else '')

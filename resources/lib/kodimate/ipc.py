@@ -222,7 +222,7 @@ class InstanceLock(object):
             _write_window_stack([], window)
 
 
-def open_windows(window=None):
+def open_window_ids(window=None):
     """Ids of the open Kodimate windows, bottom to top."""
     raw = (window or _default_window()).getProperty(_WINDOW_STACK_KEY)
     ids = []
@@ -243,7 +243,7 @@ def register_window(window_id, window=None):
     """A Kodimate window has opened on top of the others."""
     window = window or _default_window()
     window_id = int(window_id)
-    ids = [i for i in open_windows(window) if i != window_id]
+    ids = [i for i in open_window_ids(window) if i != window_id]
     ids.append(window_id)
     _write_window_stack(ids, window)
 
@@ -251,7 +251,7 @@ def register_window(window_id, window=None):
 def unregister_window(window_id, window=None):
     """A Kodimate window has closed (idempotent)."""
     window = window or _default_window()
-    ids = open_windows(window)
+    ids = open_window_ids(window)
     if int(window_id) in ids:
         _write_window_stack([i for i in ids if i != int(window_id)], window)
 
@@ -282,7 +282,7 @@ def bring_to_front(window=None, execute=None):
     [Home, Guide, Playback]. Kodi's ActivateWindow builtin skips a window
     that is already active."""
     window = window or _default_window()
-    ids = [str(i) for i in open_windows(window)]
+    ids = [str(i) for i in open_window_ids(window)]
     if not ids:
         # A running 0.3.0 script publishes only front_window.
         legacy = window.getProperty(_FRONT_WINDOW_KEY)

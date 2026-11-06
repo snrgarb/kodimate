@@ -93,6 +93,9 @@ def _attached_player(playing_file=''):
     p.getPlayingFile = lambda: playing_file
     # Kodi's getPlayingFile raises while nothing plays; isPlaying says so.
     p.isPlaying = lambda: bool(p.getPlayingFile())
+    # Fake timers: the wait for Kodi's failure dialog after a stop while
+    # opening (#82) must never run on real threads in a test.
+    p.scheduler = _Scheduler(p.clock)
     target = _Target()
     p.attach(target)
     return p, target
@@ -289,19 +292,21 @@ def test_callbacks_are_forwarded_without_the_player_lock_held():
 # has started (onAVStarted) such a stop is the Attempt failing, never an
 # external stop; only another add-on's item still ends the session.
 
-def test_a_stop_nobody_requested_while_the_play_is_still_opening_is_an_open_failure():
+def test_a_stop_nobody_requested_while_the_play_is_still_opening_is_an_open_failure(monkeypatch):
     p, target = _attached_player()
     p.play('http://edge.example/1.ts')
     p.onPlayBackStarted()
+    _failure_dialog_up(monkeypatch)  # Kodi raises it for a failed open
 
     p.onPlayBackStopped()  # CVideoPlayer::OpenInputStream - error opening
 
     assert target.events == ['open_failed']
 
 
-def test_an_open_failure_resolves_the_play_and_closes_the_item():
+def test_an_open_failure_resolves_the_play_and_closes_the_item(monkeypatch):
     p, target = _attached_player()
     p.play('http://edge.example/1.ts')
+    _failure_dialog_up(monkeypatch)
     p.onPlayBackStopped()
 
     p.onPlayBackStopped()  # a second unrequested stop: nothing is opening now
@@ -347,6 +352,7 @@ def test_an_open_failure_drops_a_deferred_stop(monkeypatch):
     p, target, kodi_stops = _deferring_player(monkeypatch)
     p.play('http://edge.example/1.ts')
     p.stop()  # deferred: still opening
+    _failure_dialog_up(monkeypatch)
 
     p.onPlayBackStopped()  # the open failed on its own
     p.scheduler.advance(player.MIN_PLAY_TO_STOP_SECONDS)
@@ -649,14 +655,6 @@ def test_flush_with_nothing_deferred_does_nothing(monkeypatch):
     assert kodi_stops == [] and slept == []
 
 
-def test_module_flush_without_a_player_creates_none(monkeypatch):
-    monkeypatch.setattr(player, '_player', None)
-
-    player.flush_deferred_stop()
-
-    assert player._player is None
-
-
 def test_kodimate_never_stops_another_addons_playback_after_a_deferral(monkeypatch):
     p, target, kodi_stops = _deferring_player(monkeypatch, playing_file='plugin://plugin.video.other/play/1')
     p.play('http://edge.example/1.ts')
@@ -764,8 +762,10 @@ def test_a_reconnect_attempt_that_fails_to_open_makes_the_next_attempt(monkeypat
     assert len(xbmc.play_calls) == 2
     p.onPlayBackStarted()
     p.clock.value += 20
+    _failure_dialog_up(monkeypatch)
 
     p.onPlayBackStopped()  # its open failed
+    _failure_dialog_gone(monkeypatch)
 
     assert session.state == 'reconnecting'
     p.scheduler.advance(playback.RECONNECT_DELAYS[1])
@@ -782,6 +782,7 @@ def test_a_start_attempt_that_fails_to_open_makes_the_next_attempt(monkeypatch):
     session.start()
     p.onPlayBackStarted()
     p.clock.value += 5
+    _failure_dialog_up(monkeypatch)
 
     p.onPlayBackStopped()  # the first Attempt's open failed
 
@@ -803,7 +804,9 @@ def test_every_reconnect_attempt_failing_to_open_ends_in_failed(monkeypatch):
         p.scheduler.advance(delay)
         p.onPlayBackStarted()
         p.clock.value += 10
+        _failure_dialog_up(monkeypatch)
         p.onPlayBackStopped()
+        _failure_dialog_gone(monkeypatch)
 
     assert session.state == 'failed'
     assert session.reason == 'unavailable'
@@ -827,12 +830,16 @@ def test_an_external_stop_after_the_reconnect_attempt_started_still_ends_the_ses
     assert session.state == 'stopped'
 
 
-# -- issue #82 follow-up: Kodi's own "Playback failed" dialog ---------------------
+# -- issue #82: Kodi's "Playback failed" dialog tells an open failure from a Stop --
 #
-# Kodi raises its "Playback failed" OK dialog (strings 16026/16027) for every
-# item whose open fails, before Python hears the stop. Kodimate closes it only
-# for an open failure it is handling itself, only in the moments right after
-# that failure, and only when the heading is Kodi's "Playback failed".
+# An unrequested onPlayBackStopped while Kodimate's play() is still opening
+# is either the open failing or a user Stop / JSON-RPC Player.Stop made
+# during the open. Only the failure raises Kodi's "Playback failed" OK
+# dialog (strings 16026/16027; Kodi registers it before Python hears the
+# stop). So Kodimate waits up to OPEN_STOP_DIALOG_WAIT_SECONDS for it: with
+# it, it closes it and the Attempt failed; without, the stop is external.
+# Only an okdialog that is topmost and whose heading is exactly Kodi's
+# "Playback failed" is ever closed.
 
 _OKDIALOG_ACTIVE = 'Window.IsActive(okdialog)'
 _OKDIALOG_TOPMOST = 'Window.IsDialogTopmost(okdialog)'
@@ -862,7 +869,26 @@ def _clear_builtins():
     xbmc.executebuiltin_calls[:] = []
 
 
-def test_kodis_failure_dialog_is_closed_after_an_open_failure_kodimate_handles(monkeypatch):
+def _count_kodi_dialog_checks(monkeypatch):
+    """Count the getCondVisibility calls the dialog wait makes."""
+    import xbmc
+    calls = []
+    real = xbmc.getCondVisibility
+
+    def counting(condition):
+        calls.append(condition)
+        return real(condition)
+    monkeypatch.setattr(xbmc, 'getCondVisibility', counting)
+    return calls
+
+
+def _wait_out_the_dialog_wait(p):
+    steps = int(round(player.OPEN_STOP_DIALOG_WAIT_SECONDS / player.OPEN_STOP_DIALOG_POLL_SECONDS)) + 1
+    for _ in range(steps):
+        p.scheduler.advance(player.OPEN_STOP_DIALOG_POLL_SECONDS)
+
+
+def test_kodis_failure_dialog_is_closed_and_the_attempt_failed(monkeypatch):
     _clear_builtins()
     p, target, kodi_stops = _deferring_player(monkeypatch)
     p.play('http://edge.example/1.ts')
@@ -872,48 +898,64 @@ def test_kodis_failure_dialog_is_closed_after_an_open_failure_kodimate_handles(m
 
     assert target.events == ['open_failed']
     assert _builtins() == ['Dialog.Close(okdialog)']
+    assert p.scheduler.live() == []
 
 
-def test_kodis_failure_dialog_raised_just_after_the_open_failure_is_closed_too(monkeypatch):
+def test_a_failure_dialog_whose_heading_shows_a_frame_later_is_still_found(monkeypatch):
+    # Kodi registers okdialog before Python hears the stop, but sets its
+    # heading on the dialog's first rendered frame.
     _clear_builtins()
     p, target, kodi_stops = _deferring_player(monkeypatch)
     p.play('http://edge.example/1.ts')
-    _failure_dialog_gone(monkeypatch)
+    _failure_dialog_up(monkeypatch, heading='')
 
     p.onPlayBackStopped()
-    assert _builtins() == []
+    assert target.events == [] and _builtins() == []
     _failure_dialog_up(monkeypatch)
-    p.scheduler.advance(player.FAILURE_DIALOG_POLL_SECONDS)
+    p.scheduler.advance(player.OPEN_STOP_DIALOG_POLL_SECONDS)
 
-    assert _builtins() == ['Dialog.Close(okdialog)']
-
-
-def test_the_failure_dialog_is_closed_once_and_the_watch_ends(monkeypatch):
-    _clear_builtins()
-    p, target, kodi_stops = _deferring_player(monkeypatch)
-    p.play('http://edge.example/1.ts')
-    _failure_dialog_up(monkeypatch)
-
-    p.onPlayBackStopped()
-    p.scheduler.advance(player.FAILURE_DIALOG_WATCH_SECONDS)
-
+    assert target.events == ['open_failed']
     assert _builtins() == ['Dialog.Close(okdialog)']
     assert p.scheduler.live() == []
 
 
-def test_an_ok_dialog_raised_after_the_watch_window_is_left_alone(monkeypatch):
+def test_a_stop_while_opening_with_no_failure_dialog_is_an_external_stop(monkeypatch):
+    # The user's Stop (or JSON-RPC Player.Stop) during a 6-20 s open: Kodi
+    # raises no dialog, so the session ends instead of retrying.
+    _clear_builtins()
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    p.onPlayBackStarted()
+    _failure_dialog_gone(monkeypatch)
+
+    p.onPlayBackStopped()
+    p.scheduler.advance(player.OPEN_STOP_DIALOG_WAIT_SECONDS - player.OPEN_STOP_DIALOG_POLL_SECONDS)
+    assert target.events == []
+    _wait_out_the_dialog_wait(p)
+
+    assert target.events == ['external:stop']
+    assert _builtins() == []
+    assert p.scheduler.live() == []
+
+
+def test_the_dialog_wait_is_about_one_second_polled():
+    assert player.OPEN_STOP_DIALOG_WAIT_SECONDS == 1.0
+    assert 0 < player.OPEN_STOP_DIALOG_POLL_SECONDS <= 0.25
+
+
+def test_an_ok_dialog_raised_after_the_wait_is_left_alone(monkeypatch):
     _clear_builtins()
     p, target, kodi_stops = _deferring_player(monkeypatch)
     p.play('http://edge.example/1.ts')
     _failure_dialog_gone(monkeypatch)
     p.onPlayBackStopped()
 
-    for _ in range(int(player.FAILURE_DIALOG_WATCH_SECONDS / player.FAILURE_DIALOG_POLL_SECONDS) + 2):
-        p.scheduler.advance(player.FAILURE_DIALOG_POLL_SECONDS)
+    _wait_out_the_dialog_wait(p)
     _failure_dialog_up(monkeypatch)  # e.g. another add-on's, later
     p.scheduler.advance(10)
 
     assert _builtins() == []
+    assert target.events == ['external:stop']
 
 
 def test_an_ok_dialog_with_another_heading_is_never_closed(monkeypatch):
@@ -923,7 +965,36 @@ def test_an_ok_dialog_with_another_heading_is_never_closed(monkeypatch):
     _failure_dialog_up(monkeypatch, heading='Some add-on: please confirm')
 
     p.onPlayBackStopped()
-    p.scheduler.advance(player.FAILURE_DIALOG_WATCH_SECONDS)
+    _wait_out_the_dialog_wait(p)
+
+    assert _builtins() == []
+    assert target.events == ['external:stop']
+
+
+def test_an_ok_dialog_with_an_unreadable_heading_is_never_closed(monkeypatch):
+    # Fail closed: only Kodi's exact "Playback failed" heading is closed.
+    _clear_builtins()
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    _failure_dialog_up(monkeypatch, heading='')
+
+    p.onPlayBackStopped()
+    _wait_out_the_dialog_wait(p)
+
+    assert _builtins() == []
+    assert target.events == ['external:stop']
+
+
+def test_an_ok_dialog_is_never_closed_when_kodis_string_is_unreadable(monkeypatch):
+    import xbmc
+    _clear_builtins()
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    _failure_dialog_up(monkeypatch, heading='')
+    monkeypatch.setitem(xbmc._localized_strings, 16026, '')
+
+    p.onPlayBackStopped()
+    _wait_out_the_dialog_wait(p)
 
     assert _builtins() == []
 
@@ -937,7 +1008,7 @@ def test_an_ok_dialog_under_another_dialog_is_never_closed(monkeypatch):
     monkeypatch.setitem(xbmc._conditions, _OKDIALOG_TOPMOST, False)
 
     p.onPlayBackStopped()
-    p.scheduler.advance(player.FAILURE_DIALOG_WATCH_SECONDS)
+    _wait_out_the_dialog_wait(p)
 
     assert _builtins() == []
 
@@ -950,23 +1021,10 @@ def test_the_failure_dialog_is_left_alone_after_an_external_stop(monkeypatch):
     p.onAVStarted()
     _failure_dialog_up(monkeypatch)
 
-    p.onPlayBackStopped()  # JSON-RPC Player.Stop
-    p.scheduler.advance(player.FAILURE_DIALOG_WATCH_SECONDS)
+    p.onPlayBackStopped()  # JSON-RPC Player.Stop, once playing
+    _wait_out_the_dialog_wait(p)
 
     assert target.events == ['av_started', 'external:stop']
-    assert _builtins() == []
-
-
-def test_the_failure_dialog_is_left_alone_with_no_session_attached(monkeypatch):
-    _clear_builtins()
-    p, target, kodi_stops = _deferring_player(monkeypatch)
-    p.detach(target)
-    p.play('http://edge.example/1.ts')
-    _failure_dialog_up(monkeypatch)
-
-    p.onPlayBackStopped()
-    p.scheduler.advance(player.FAILURE_DIALOG_WATCH_SECONDS)
-
     assert _builtins() == []
 
 
@@ -977,10 +1035,136 @@ def test_the_failure_dialog_is_left_alone_when_another_addons_item_took_over(mon
     _failure_dialog_up(monkeypatch)
 
     p.onPlayBackStopped()
-    p.scheduler.advance(player.FAILURE_DIALOG_WATCH_SECONDS)
+    _wait_out_the_dialog_wait(p)
 
     assert target.events == ['external:other_addon']
     assert _builtins() == []
+
+
+def test_a_newer_play_during_the_wait_gets_no_outcome_forwarded(monkeypatch):
+    # e.g. Number-entry Zapping within the second: the outcome concerns an
+    # item that is gone, never the new one.
+    _clear_builtins()
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    _failure_dialog_gone(monkeypatch)
+    p.onPlayBackStopped()
+
+    p.play('http://edge.example/2.ts')
+    _wait_out_the_dialog_wait(p)
+
+    assert target.events == []
+
+
+# -- the wait never outlives the session (ADR 0007) ----------------------------
+
+def test_detaching_ends_the_dialog_wait(monkeypatch):
+    # The Playback window closing detaches itself from the player.
+    _clear_builtins()
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    _failure_dialog_gone(monkeypatch)
+    p.onPlayBackStopped()
+    checks = _count_kodi_dialog_checks(monkeypatch)
+
+    p.detach(target)
+    _failure_dialog_up(monkeypatch)
+    _wait_out_the_dialog_wait(p)
+
+    assert checks == []
+    assert _builtins() == []
+    assert target.events == []
+    assert p.scheduler.live() == []
+
+
+def test_detaching_another_object_leaves_the_wait_running(monkeypatch):
+    _clear_builtins()
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    _failure_dialog_gone(monkeypatch)
+    p.onPlayBackStopped()
+
+    p.detach(object())  # e.g. a replaced session that was never attached
+    _wait_out_the_dialog_wait(p)
+
+    assert target.events == ['external:stop']
+
+
+def test_script_exit_ends_the_dialog_wait(monkeypatch):
+    _clear_builtins()
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    monkeypatch.setattr(player, '_player', p)
+    p.play('http://edge.example/1.ts')
+    _failure_dialog_gone(monkeypatch)
+    p.onPlayBackStopped()
+    checks = _count_kodi_dialog_checks(monkeypatch)
+
+    player.shutdown()
+    _wait_out_the_dialog_wait(p)
+
+    assert checks == []
+    assert target.events == []
+    assert p.scheduler.live() == []
+
+
+def test_script_exit_still_flushes_a_deferred_stop(monkeypatch):
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    monkeypatch.setattr(player, '_player', p)
+    p.play('http://edge.example/1.ts')
+    p.stop()  # deferred
+
+    player.shutdown()
+
+    assert kodi_stops == [100.0 + player.MIN_PLAY_TO_STOP_SECONDS]
+
+
+def test_module_shutdown_without_a_player_creates_none(monkeypatch):
+    monkeypatch.setattr(player, '_player', None)
+
+    player.shutdown()
+
+    assert player._player is None
+
+
+def test_cancelling_waits_for_a_dialog_check_already_running(monkeypatch):
+    # A check already inside Kodi when the window closes finishes before
+    # cancel returns; nothing calls into Kodi after that.
+    import threading
+    import xbmc
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    _failure_dialog_gone(monkeypatch)
+    p.onPlayBackStopped()
+
+    inside = threading.Event()
+    release = threading.Event()
+    calls = []
+
+    def slow(condition):
+        calls.append(condition)
+        inside.set()
+        release.wait(2.0)
+        return False
+    monkeypatch.setattr(xbmc, 'getCondVisibility', slow)
+    checker = threading.Thread(target=lambda: p.scheduler.advance(player.OPEN_STOP_DIALOG_POLL_SECONDS))
+    checker.daemon = True
+    checker.start()
+    assert inside.wait(2.0)
+
+    cancelled = threading.Event()
+    canceller = threading.Thread(target=lambda: (p.cancel_open_stop_watch(), cancelled.set()))
+    canceller.daemon = True
+    canceller.start()
+    assert not cancelled.wait(0.2)  # held until the running check is done
+    release.set()
+    assert cancelled.wait(2.0)
+    checker.join(2.0)
+    calls_at_cancel = len(calls)
+
+    _wait_out_the_dialog_wait(p)
+
+    assert len(calls) == calls_at_cancel
+    assert target.events == []
 
 
 def test_every_failed_reconnect_attempt_has_its_failure_dialog_closed(monkeypatch):
@@ -1003,3 +1187,44 @@ def test_every_failed_reconnect_attempt_has_its_failure_dialog_closed(monkeypatc
 
     assert session.state == 'failed'
     assert _builtins() == ['Dialog.Close(okdialog)'] * len(playback.RECONNECT_DELAYS)
+
+
+def test_a_user_stop_while_a_reconnect_attempt_opens_ends_the_session(monkeypatch):
+    # No "Playback failed" dialog: the user's Stop, not an open failure.
+    import xbmc
+    xbmc.play_calls[:] = []
+    _failure_dialog_gone(monkeypatch)
+    session, p, kodi_stops, playing, states = _session_on_real_player(monkeypatch)
+    session.start()
+    p.onPlayBackStarted()
+    p.onAVStarted()
+    p.clock.value += 60
+    playing['value'] = False
+    p.onPlayBackEnded()  # Drop
+    p.scheduler.advance(0)  # Reconnect Attempt 1 opens
+    assert len(xbmc.play_calls) == 2
+    p.onPlayBackStarted()
+    p.clock.value += 8
+
+    p.onPlayBackStopped()  # the user's Stop during the open
+    _wait_out_the_dialog_wait(p)
+
+    assert session.state == 'stopped'
+    p.scheduler.advance(60)
+    assert len(xbmc.play_calls) == 2  # no further Attempt
+
+
+def test_a_user_stop_while_the_first_attempt_opens_ends_the_session(monkeypatch):
+    import xbmc
+    xbmc.play_calls[:] = []
+    _failure_dialog_gone(monkeypatch)
+    session, p, kodi_stops, playing, states = _session_on_real_player(monkeypatch, probe_results=[503])
+    session.start()
+    p.onPlayBackStarted()
+    p.clock.value += 5
+
+    p.onPlayBackStopped()
+    _wait_out_the_dialog_wait(p)
+
+    assert session.state == 'stopped'
+    assert len(xbmc.play_calls) == 1

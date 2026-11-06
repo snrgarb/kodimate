@@ -172,11 +172,12 @@ def test_launch_holds_the_lock_while_running_and_releases_it_on_exit(default_mod
     assert _home().getProperty('script.kodimate.instance') == ''
 
 
-def test_exit_sends_a_stop_still_deferred_by_the_player(default_module, monkeypatch):
-    # Issue #80: a stop held back after a play must still go out before the
-    # script ends, from the script's thread, not from a leftover timer.
+def test_exit_shuts_the_player_down(default_module, monkeypatch):
+    # Issue #80 / ADR 0007: a stop held back after a play must still go out
+    # before the script ends, from the script's thread, and no player timer
+    # (the #82 dialog wait) may call into Kodi afterwards.
     order = []
-    monkeypatch.setattr(default_module.player, 'flush_deferred_stop', lambda: order.append('flush'))
+    monkeypatch.setattr(default_module.player, 'shutdown', lambda: order.append('flush'))
     _stub(monkeypatch, default_module, 'GuideWindow')
     _stub(monkeypatch, default_module, 'ProvidersWindow')
     monkeypatch.setattr(sys, 'argv', ['default.py'])

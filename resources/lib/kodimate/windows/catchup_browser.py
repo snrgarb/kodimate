@@ -115,21 +115,10 @@ class CatchupBrowserWindow(BaseWindow):
         self._last_channel_position = new_index
         self._render_programmes()
 
-    def close(self):
-        self._stop_background_work()
-        super(CatchupBrowserWindow, self).close()
-
-    def _after_modal(self):
-        self._stop_background_work()
-
-    def _stop_background_work(self):
-        """Idempotent."""
-        lock = getattr(self, '_lock', None) or threading.RLock()
-        with lock:
-            self._closed = True
-            self._unregister_open()
-            if getattr(self, '_watcher', None) is not None:
-                self._watcher.stop()
+    def _stop_window_work(self):
+        """BaseWindow hook, under _lock."""
+        if getattr(self, '_watcher', None) is not None:
+            self._watcher.stop()
 
     def onAction(self, action):
         action_id = action.getId()

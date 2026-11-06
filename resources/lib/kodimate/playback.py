@@ -158,12 +158,11 @@ def _native_mime_and_properties(url):
     return _apply_manifest_mime(url, {}), {}
 
 
-def _live_mime_and_properties(url, timeshift):
-    """A live Attempt plays natively by default (ADR 0006, amended
-    2026-11-06). With `timeshift` it hands off to inputstream.ffmpegdirect
-    in timeshift mode (issue #73) for pause/rewind inside a disk buffer."""
-    if not timeshift:
-        return _native_mime_and_properties(url)
+def _timeshift_mime_and_properties(url):
+    """A live Attempt through inputstream.ffmpegdirect in timeshift mode
+    (issue #73), for pause/rewind inside a disk buffer. Only when the user
+    turned timeshift on; otherwise live plays natively (ADR 0006, amended
+    2026-11-06)."""
     properties = dict(_TIMESHIFT_PROPERTIES)
     return _apply_manifest_mime(url, properties), properties
 
@@ -401,9 +400,11 @@ class PlaybackSession(object):
         """Kodi's onPlayBackStopped, unrequested, while this session's play()
         was still opening (no onAVStarted yet): the Attempt's stream could
         not be opened. ffmpegdirect reports a failed OpenInputStream as a
-        stop, not an error, so this is handled as onPlayBackError -- a failed
-        Attempt that leads to the next one, or to Failed once they are all
-        spent -- and never as an external stop (issue #82)."""
+        stop, not an error; `KodimatePlayer` tells it from a user Stop by
+        Kodi's "Playback failed" dialog. So this is handled as
+        onPlayBackError -- a failed Attempt that leads to the next one, or
+        to Failed once they are all spent -- and never as an external stop
+        (issue #82)."""
         with self._lock:
             self.logger.debug('Playback callback: onPlayBackStopped while opening (open failed)')
             self._handle_stop_or_error(is_error=True)
@@ -766,7 +767,7 @@ class PlaybackSession(object):
                 )
         else:
             if self.catchup is None:
-                mime_type, properties = _live_mime_and_properties(self._current_url, True)
+                mime_type, properties = _timeshift_mime_and_properties(self._current_url)
             else:
                 mime_type, properties = self._catchup_mime_and_properties(self._form)
             # ffmpegdirect re-requests the URL it was given each time the

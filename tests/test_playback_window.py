@@ -3031,6 +3031,32 @@ def test_close_detaches_the_window_from_the_player(tmp_path):
     assert window.player.detached is window
 
 
+def test_close_ends_the_players_wait_for_kodis_failure_dialog(tmp_path, monkeypatch):
+    # ADR 0007: the #82 wait after a stop while opening runs on timers that
+    # call into Kodi; it must not outlive the window.
+    from kodimate import player as player_module
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    scheduler = FakeScheduler()
+    real = player_module.KodimatePlayer()
+    real.clock = lambda: scheduler._now
+    real.scheduler = scheduler
+    real.isPlaying = lambda: False
+    window = _window(conn, snapshot, player=real)
+    real.attach(window)
+    real.play('http://cdn.example/a.ts')
+    real.onPlayBackStopped()  # stop while opening: wait for the dialog
+    checks = []
+    monkeypatch.setattr(xbmc, 'getCondVisibility', lambda c: checks.append(c) or False)
+
+    window.close()
+    for _ in range(20):
+        scheduler.advance(0.1)
+
+    assert checks == []
+    assert scheduler.pending_count() == 0
+
+
 def test_close_drops_a_pending_transition(tmp_path):
     conn = _conn(tmp_path)
     window = _zap_pending(conn)
@@ -3073,7 +3099,7 @@ def test_oninit_registers_the_window_over_the_guide(tmp_path, monkeypatch):
 
     window.onInit()
 
-    assert ipc.open_windows() == [13003, 13004]
+    assert ipc.open_window_ids() == [13003, 13004]
     assert xbmcgui.Window(10000).getProperty('script.kodimate.front_window') == '13004'
     window.close()
 
@@ -3090,7 +3116,7 @@ def test_reinit_does_not_register_another_active_window(tmp_path, monkeypatch):
 
     window.onInit()
 
-    assert ipc.open_windows() == [13003, 13004]
+    assert ipc.open_window_ids() == [13003, 13004]
     window.close()
 
 
@@ -3109,7 +3135,7 @@ def test_closing_playback_hands_the_front_back_to_the_guide(tmp_path, monkeypatc
     window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))  # hides the bar
     window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))  # leaves
 
-    assert ipc.open_windows() == [13003]
+    assert ipc.open_window_ids() == [13003]
     assert xbmcgui.Window(10000).getProperty('script.kodimate.front_window') == '13003'
     calls = []
     assert ipc.bring_to_front(execute=calls.append) is True
@@ -3127,7 +3153,7 @@ def test_the_modal_loop_ending_unregisters_playback(tmp_path, monkeypatch):
 
     window._after_modal()
 
-    assert ipc.open_windows() == [13003]
+    assert ipc.open_window_ids() == [13003]
 
 
 def test_a_closed_window_activated_again_starts_nothing_and_restores_kodimate(
@@ -3150,7 +3176,7 @@ def test_a_closed_window_activated_again_starts_nothing_and_restores_kodimate(
     window.onAction(xbmcgui.Action(xbmcgui.ACTION_SELECT_ITEM))
 
     assert len(window.player.plays) == plays
-    assert ipc.open_windows() == [13003]
+    assert ipc.open_window_ids() == [13003]
     assert xbmc.executebuiltin_calls == ['ActivateWindow(13003)']
 
 

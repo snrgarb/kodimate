@@ -51,8 +51,9 @@ def run():
     finally:
         try:
             # Issue #80: a stop held back right after a play still goes out,
-            # from this thread, before the script ends.
-            player.flush_deferred_stop()
+            # from this thread, before the script ends; and no player timer
+            # calls into Kodi after it (ADR 0007).
+            player.shutdown()
         finally:
             instance.release()
 

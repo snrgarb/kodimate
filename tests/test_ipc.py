@@ -234,7 +234,7 @@ def test_release_frees_the_lock_and_the_open_windows():
 
     assert window.getProperty('script.kodimate.instance') == ''
     assert window.getProperty('script.kodimate.front_window') == ''
-    assert ipc.open_windows(window=window) == []
+    assert ipc.open_window_ids(window=window) == []
     assert ipc.InstanceLock('b', clock=clock, window=window).acquire() is True
 
 
@@ -245,7 +245,7 @@ def test_acquiring_the_lock_forgets_windows_a_dead_instance_left_registered():
     clock.value += ipc.INSTANCE_STALE_SECONDS + 1
 
     assert ipc.InstanceLock('b', clock=clock, window=window).acquire() is True
-    assert ipc.open_windows(window=window) == []
+    assert ipc.open_window_ids(window=window) == []
     assert window.getProperty('script.kodimate.front_window') == ''
 
 
@@ -289,7 +289,7 @@ def test_front_window_names_the_topmost_open_window():
 
     ipc.register_window(13004, window=window)
 
-    assert ipc.open_windows(window=window) == [13003, 13004]
+    assert ipc.open_window_ids(window=window) == [13003, 13004]
     assert window.getProperty('script.kodimate.front_window') == '13004'
 
 
@@ -300,7 +300,7 @@ def test_a_closing_window_hands_the_front_back_to_the_one_below():
 
     ipc.unregister_window(13004, window=window)
 
-    assert ipc.open_windows(window=window) == [13003]
+    assert ipc.open_window_ids(window=window) == [13003]
     assert window.getProperty('script.kodimate.front_window') == '13003'
 
 
@@ -310,7 +310,7 @@ def test_the_last_window_closing_clears_the_front_window():
 
     ipc.unregister_window(13003, window=window)
 
-    assert ipc.open_windows(window=window) == []
+    assert ipc.open_window_ids(window=window) == []
     assert window.getProperty('script.kodimate.front_window') == ''
 
 
@@ -323,7 +323,7 @@ def test_unregistering_twice_or_an_unknown_window_changes_nothing():
     ipc.unregister_window(13004, window=window)
     ipc.unregister_window(13009, window=window)
 
-    assert ipc.open_windows(window=window) == [13003]
+    assert ipc.open_window_ids(window=window) == [13003]
     assert window.getProperty('script.kodimate.front_window') == '13003'
 
 
@@ -334,7 +334,7 @@ def test_registering_a_window_again_moves_it_to_the_top_once():
 
     ipc.register_window(13003, window=window)
 
-    assert ipc.open_windows(window=window) == [13004, 13003]
+    assert ipc.open_window_ids(window=window) == [13004, 13003]
 
 
 def test_register_current_window_uses_the_active_kodi_window(monkeypatch):
@@ -343,14 +343,14 @@ def test_register_current_window_uses_the_active_kodi_window(monkeypatch):
     monkeypatch.setattr(xbmcgui, '_current_window_id', 13005)
 
     assert ipc.register_current_window(window=window) == 13005
-    assert ipc.open_windows(window=window) == [13005]
+    assert ipc.open_window_ids(window=window) == [13005]
 
 
 def test_a_garbled_window_list_reads_as_empty():
     window = FakeWindow()
     window.setProperty('script.kodimate.window_stack', 'x,,13003')
 
-    assert ipc.open_windows(window=window) == [13003]
+    assert ipc.open_window_ids(window=window) == [13003]
 
 
 def test_bring_to_front_rebuilds_the_whole_stack_bottom_up():
