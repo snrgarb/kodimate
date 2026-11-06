@@ -883,7 +883,7 @@ class GuideWindow(BaseWindow):
                             )
                             if hint is not None:
                                 layout_cells[0]['title'] = self._no_event_title
-                                layout_cells[0]['secondary'] = _format_localized(self._next_template, hint)
+                                layout_cells[0]['secondary'] = l10n.format_localized(self._next_template, hint)
                     window_days = self._window_days_for_channel(channel_index)
                     y = _STRIP_HEIGHT + _HEADER_HEIGHT + row * _ROW_HEIGHT
                     row_pool = self._pool[row]
@@ -1144,13 +1144,5 @@ def _epoch(dt):
     return calendar.timegm(dt.utctimetuple())
 
 
-def _format_localized(template, value):
-    # Guards against a stale/untranslated/unloaded strings.po (no '%s' in
-    # the localized format) raising TypeError on '%' and aborting onInit.
-    if '%s' not in template:
-        return value
-    return l10n.format_localized(template, value)
-
-
 def _format_remaining(addon, duration):
-    return _format_localized(addon.getLocalizedString(_STR_REMAINING), duration)
+    return l10n.format_localized(addon.getLocalizedString(_STR_REMAINING), duration)

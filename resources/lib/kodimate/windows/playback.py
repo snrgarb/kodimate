@@ -401,10 +401,7 @@ class PlaybackWindow(xbmcgui.WindowXML):
             log.debug('Playback external stop callback: cause={0} pending={1}'.format(
                 cause, self._pending_transition is not None
             ))
-            awaiting_own_stop = (
-                self._pending_transition is not None
-                or self._awaiting_upnext_stop_target is not _NO_UPNEXT_TARGET
-            )
+            awaiting_own_stop = self._awaiting_own_stop()
             if cause == 'stop' and (awaiting_own_stop or (
                     self.catchup and self._playing and not self._upnext and self._near_catchup_end())):
                 # Kodimate already stopped the outgoing session, so this is
@@ -420,10 +417,7 @@ class PlaybackWindow(xbmcgui.WindowXML):
             if awaiting_own_stop:
                 # Another add-on took the player while Kodimate was
                 # between sessions: the deferred one is dropped above.
-                self._playing = False
-                self.setProperty('state', 'stopped')
-                self.setProperty('status_text', '')
-                self._show_bar(arm_hide=False)
+                self._show_stopped()
                 return
             session = self.session
         if session is not None:
@@ -436,7 +430,7 @@ class PlaybackWindow(xbmcgui.WindowXML):
                     is_ended, self._pending_transition is not None, bool(self.catchup), self._playing
                 )
             )
-            if self._awaiting_upnext_stop_target is not _NO_UPNEXT_TARGET:
+            if self._awaiting_upnext_stop():
                 target = self._awaiting_upnext_stop_target
                 self._awaiting_upnext_stop_target = _NO_UPNEXT_TARGET
                 self._cancel_upnext_fallback_timer()
@@ -497,10 +491,23 @@ class PlaybackWindow(xbmcgui.WindowXML):
         if self.session is not None and self.getProperty('state') in _ALIVE_STATES:
             self.session.abort()
             self.player.detach(self.session)
-            self._playing = False
-            self.setProperty('state', 'stopped')
-            self.setProperty('status_text', '')
-            self._show_bar(arm_hide=False)
+            self._show_stopped()
+
+    def _show_stopped(self):
+        self._playing = False
+        self.setProperty('state', 'stopped')
+        self.setProperty('status_text', '')
+        self._show_bar(arm_hide=False)
+
+    def _awaiting_upnext_stop(self):
+        """Up-next stopped the session and waits for its stop callback."""
+        return self._awaiting_upnext_stop_target is not _NO_UPNEXT_TARGET
+
+    def _awaiting_own_stop(self):
+        """Kodimate stopped the outgoing session itself and is waiting for
+        that stream's stop before opening the next one (a session
+        replacement or Up-next): any stop now answers it."""
+        return self._pending_transition is not None or self._awaiting_upnext_stop()
 
     def _replace_session(self, prepare, opens_inputstream=False):
         """Replace the running session with a new one built by `prepare()`
@@ -535,7 +542,7 @@ class PlaybackWindow(xbmcgui.WindowXML):
             return
         session = self.session
         if session is not None and self.getProperty('state') in _ALIVE_STATES:
-            full_stop = opens_inputstream or bool(getattr(session, 'uses_inputstream', False))
+            full_stop = opens_inputstream or session.uses_inputstream
             log.debug('Playback session replace: deferred, session alive (state={0}, full_stop={1})'.format(
                 self.getProperty('state'), full_stop
             ))

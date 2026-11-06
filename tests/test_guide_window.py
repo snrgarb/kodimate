@@ -195,6 +195,10 @@ def test_empty_row_shows_next_programme_hint(tmp_path, monkeypatch):
     # the time of day the test happens to run.
     monkeypatch.setattr(win_guide, 'datetime', _FakeDatetime)
     _FakeDatetime._now = datetime(2026, 1, 5, 12, 0)
+    # strings.po's real "Next: %s" (the fake's own strings carry no '%s').
+    original = xbmcaddon.Addon.getLocalizedString
+    monkeypatch.setattr(xbmcaddon.Addon, 'getLocalizedString',
+                        lambda self, i: 'Next: %s' if i == 32140 else original(self, i))
     conn = _conn(tmp_path)
     try:
         pid = _provider(conn)
@@ -213,17 +217,14 @@ def test_empty_row_shows_next_programme_hint(tmp_path, monkeypatch):
         assert cells[0]['filler'] is True
         assert cells[0]['title'] == 'String 32139'
         assert 'Later Show' in cells[0]['secondary']
-        assert 'String 32140' not in cells[0]['secondary']
-        # The fake addon's strings.po has no '%s' placeholder, so the
-        # fallback returns the hint unformatted rather than fabricating
-        # English text (mirrors _format_remaining's own fallback). The
-        # expected hint is computed the same way the window builds it, so
-        # the assertion stays correct regardless of the machine's timezone.
+        # The expected hint is computed the same way the window builds it,
+        # so the assertion stays correct regardless of the machine's
+        # timezone.
         expected_hint = guide.next_programme_hint(
             [{'start': programme_start, 'title': 'Later Show'}],
             guide.viewport_end(viewport_start), _FakeDatetime._now, 'String 32130', tz=window._tz,
         )
-        assert cells[0]['secondary'] == expected_hint
+        assert cells[0]['secondary'] == 'Next: ' + expected_hint
 
         _no_event_image, no_event_label, no_event_desc = window._pool[0][0]
         assert no_event_label.getLabel() == '[COLOR FFCCCCCC]String 32139[/COLOR]'
