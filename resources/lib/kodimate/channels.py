@@ -83,6 +83,22 @@ def list_channels(conn, group_id=None, favourites=False, show_hidden=False, prov
     ]
 
 
+def available_channel_key(conn, channel_id):
+    """(provider_id, channel_key) of the Channel with table id `channel_id`
+    while it can still be played: not Stale, its Provider enabled and not
+    Deleted. A Hidden Channel is still available (Hidden only keeps it out
+    of lists). None for an unknown or gone Channel, or a non-integer id."""
+    try:
+        channel_id = int(channel_id)
+    except (TypeError, ValueError):
+        return None
+    row = conn.execute(
+        "SELECT c.provider_id, c.channel_key" + _BASE_JOIN + " AND c.id = ?",
+        (channel_id,),
+    ).fetchone()
+    return (row[0], row[1]) if row is not None else None
+
+
 def set_number(conn, provider_id, channel_key, number):
     """Set (or clear, with number=None) the override number for one channel."""
     def _do(conn):

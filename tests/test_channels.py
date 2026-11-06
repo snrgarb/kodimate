@@ -607,3 +607,21 @@ def test_next_programme_starts_none_for_channel_without_epg_match(tmp_path):
         assert result[cid] is None
     finally:
         conn.close()
+
+
+def test_available_channel_key_includes_hidden_but_not_stale_disabled_or_deleted(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        hidden = _channel(conn, pid, "h")
+        _override(conn, pid, "h", hidden=1)
+        stale = _channel(conn, pid, "s", stale_since="2026-11-01T00:00:00Z")
+        off = _channel(conn, _provider(conn, name="Off", enabled=0), "o")
+        gone = _channel(conn, _provider(conn, name="Gone", deleted_at="2026-11-01"), "g")
+
+        assert channels.available_channel_key(conn, hidden) == (pid, "h")
+        assert channels.available_channel_key(conn, str(hidden)) == (pid, "h")
+        for channel_id in (stale, off, gone, 9999, None, "x"):
+            assert channels.available_channel_key(conn, channel_id) is None
+    finally:
+        conn.close()

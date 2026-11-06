@@ -12,12 +12,26 @@ import xbmcaddon
 import xbmcgui
 import xbmcvfs
 
-from kodimate import autoplay, db, ipc, l10n, log, player, providers
+from kodimate import autoplay, channels, db, ipc, l10n, log, playback, player, providers
 from kodimate.windows.guide import GuideWindow
 from kodimate.windows.playback import PlaybackWindow
 from kodimate.windows.providers import ProvidersWindow
 
 _STR_ALREADY_RUNNING = 32145
+_STR_NOT_AVAILABLE = 32148
+
+
+def parse_request(argv):
+    """('play'|'guide', channel id) for `RunScript(script.kodimate, play|guide,
+    <id>)` (a Widget tile handing off, docs/spec/kodimate-widgets.md), else
+    None. A malformed id gives id None: the Channel is then not available."""
+    if len(argv) < 2 or argv[1] not in ('play', 'guide'):
+        return None
+    try:
+        channel_id = int(argv[2])
+    except (IndexError, ValueError):
+        channel_id = None
+    return argv[1], channel_id
 
 
 def run():
@@ -47,7 +61,7 @@ def run():
         return
     instance.start_heartbeat()
     try:
-        _run_main()
+        _run_main(parse_request(sys.argv))
     finally:
         try:
             # Issue #80: a stop held back right after a play still goes out,
@@ -72,9 +86,12 @@ def _run_providers():
         conn.close()
 
 
-def _run_main():
+def _run_main(request=None):
     addon, conn = _open_db()
     try:
+        if request is not None:
+            _run_request(addon, conn, *request)
+            return
         if providers.count_enabled(conn) == 0:
             ProvidersWindow.open(conn=conn)
             if providers.count_enabled(conn) == 0:
@@ -93,6 +110,22 @@ def _run_main():
         GuideWindow.open(conn=conn, focus_channel_id=autoplay.last_channel_id(conn))
     finally:
         conn.close()
+
+
+def _run_request(addon, conn, action, channel_id):
+    """`play <id>`: the startup autoplay path for that Channel (Playback,
+    then the Live TV view on the last-watched Channel). `guide <id>`: the
+    Live TV view focused on it, nothing played."""
+    key = channels.available_channel_key(conn, channel_id)
+    snapshot = playback.load_snapshot(conn, *key) if key is not None else None
+    if snapshot is None:
+        log.log("Kodimate: {0} request for channel {1}: not available".format(action, channel_id))
+        xbmcgui.Dialog().notification('Kodimate', addon.getLocalizedString(_STR_NOT_AVAILABLE))
+        return
+    if action == 'play':
+        PlaybackWindow.open(conn=conn, snapshot=snapshot, open_list_on_init=False)
+        channel_id = autoplay.last_channel_id(conn)
+    GuideWindow.open(conn=conn, focus_channel_id=channel_id)
 
 
 if __name__ == '__main__':

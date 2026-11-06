@@ -418,3 +418,13 @@ def test_the_settle_is_skipped_when_a_live_holder_already_refuses_the_launch():
 
     assert ipc.InstanceLock('b', clock=clock, window=window, sleep=slept.append).acquire() is False
     assert slept == []
+
+
+def test_instance_running_reads_a_fresh_lock_only():
+    window = FakeWindow()
+    assert ipc.instance_running(window, clock=lambda: 1000) is False
+    window.setProperty('script.kodimate.instance', 'tok;990')
+    assert ipc.instance_running(window, clock=lambda: 1000) is True
+    assert ipc.instance_running(window, clock=lambda: 990 + ipc.INSTANCE_STALE_SECONDS) is False
+    window.setProperty('script.kodimate.instance', 'garbage')
+    assert ipc.instance_running(window, clock=lambda: 1000) is False

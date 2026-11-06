@@ -332,3 +332,120 @@ def test_already_running_string_is_shipped():
         text = f.read()
     assert 'msgctxt "#32145"\nmsgid "Kodimate is already running"\n' in text
     assert l10n.newest_string_id(po) >= 32145
+
+
+# -- Widgets: `play <id>` / `guide <id>` from a tile (issue #90) ---------------
+
+def _channel(tmp_path, stale_since=None):
+    from kodimate import db
+    conn = db.open_db(str(tmp_path / 'kodimate.db'))
+    pid = conn.execute(
+        "INSERT INTO provider (kind, name, enabled, sort_order) VALUES ('m3u', 'P', 1, 0)").lastrowid
+    cid = conn.execute(
+        "INSERT INTO channel (provider_id, channel_key, name, normalised_name, stream_url, position, "
+        "stale_since) VALUES (?, 'k', 'Fox Sports 501', 'fox', 'http://x', 1, ?)",
+        (pid, stale_since)).lastrowid
+    conn.close()
+    return cid
+
+
+@pytest.mark.parametrize('argv, expected', [
+    (['default.py'], None),
+    (['default.py', 'providers'], None),
+    (['default.py', 'play', '12'], ('play', 12)),
+    (['default.py', 'guide', '12'], ('guide', 12)),
+    (['default.py', 'play'], ('play', None)),
+    (['default.py', 'play', 'x'], ('play', None)),
+])
+def test_parse_request(default_module, argv, expected):
+    assert default_module.parse_request(argv) == expected
+
+
+def test_play_arg_opens_playback_for_that_channel_then_the_live_tv_view(
+        default_module, monkeypatch, tmp_path):
+    cid = _channel(tmp_path)
+    order = []
+
+    class _Playback(object):
+        @classmethod
+        def open(cls, **kwargs):
+            order.append(('playback', kwargs['snapshot']['id'], kwargs['open_list_on_init']))
+
+    class _Guide(object):
+        @classmethod
+        def open(cls, **kwargs):
+            order.append(('guide', kwargs['focus_channel_id']))
+
+    monkeypatch.setattr(default_module, 'PlaybackWindow', _Playback)
+    monkeypatch.setattr(default_module, 'GuideWindow', _Guide)
+    providers_calls = _stub(monkeypatch, default_module, 'ProvidersWindow')
+    monkeypatch.setattr(sys, 'argv', ['default.py', 'play', str(cid)])
+
+    default_module.run()
+
+    assert order == [('playback', cid, False), ('guide', cid)]
+    assert providers_calls == []
+    assert _home().getProperty('script.kodimate.instance') == ''
+
+
+def test_play_arg_ignores_the_autoplay_setting(default_module, monkeypatch, tmp_path):
+    cid = _channel(tmp_path)
+    playback_calls = _stub(monkeypatch, default_module, 'PlaybackWindow')
+    _stub(monkeypatch, default_module, 'GuideWindow')
+    monkeypatch.setattr(default_module.xbmcaddon.Addon, 'getSettingBool', lambda self, key: True)
+    monkeypatch.setattr(sys, 'argv', ['default.py', 'play', str(cid)])
+
+    default_module.run()
+
+    assert [c['snapshot']['id'] for c in playback_calls] == [cid]
+    assert playback_calls[0]['open_list_on_init'] is False
+
+
+def test_guide_arg_opens_the_live_tv_view_on_that_channel_without_playing(
+        default_module, monkeypatch, tmp_path):
+    cid = _channel(tmp_path)
+    playback_calls = _stub(monkeypatch, default_module, 'PlaybackWindow')
+    guide_calls = _stub(monkeypatch, default_module, 'GuideWindow')
+    monkeypatch.setattr(default_module.xbmcaddon.Addon, 'getSettingBool', lambda self, key: True)
+    monkeypatch.setattr(sys, 'argv', ['default.py', 'guide', str(cid)])
+
+    default_module.run()
+
+    assert playback_calls == []
+    assert [c['focus_channel_id'] for c in guide_calls] == [cid]
+
+
+@pytest.mark.parametrize('channel', ['stale', 'unknown', 'garbage'])
+def test_play_arg_for_an_unavailable_channel_only_notifies(
+        default_module, monkeypatch, tmp_path, channel):
+    cid = _channel(tmp_path, stale_since='2026-11-01T00:00:00Z' if channel == 'stale' else None)
+    arg = {'stale': str(cid), 'unknown': '999', 'garbage': 'x'}[channel]
+    playback_calls = _stub(monkeypatch, default_module, 'PlaybackWindow')
+    guide_calls = _stub(monkeypatch, default_module, 'GuideWindow')
+    providers_calls = _stub(monkeypatch, default_module, 'ProvidersWindow')
+    toasts = []
+    monkeypatch.setattr(default_module.xbmcgui.Dialog, 'notification',
+                        lambda self, heading, message, *a, **k: toasts.append((heading, message)))
+    monkeypatch.setattr(sys, 'argv', ['default.py', 'play', arg])
+
+    default_module.run()
+
+    assert toasts == [('Kodimate', 'String 32148')]
+    assert playback_calls == [] and guide_calls == [] and providers_calls == []
+
+
+def test_play_arg_while_kodimate_runs_brings_it_forward_and_plays_nothing(
+        default_module, monkeypatch, tmp_path):
+    import time
+    import xbmc
+    cid = _channel(tmp_path)
+    _home().setProperty('script.kodimate.instance', 'other;{0}'.format(int(time.time())))
+    _home().setProperty('script.kodimate.front_window', '13005')
+    xbmc.executebuiltin_calls[:] = []
+    playback_calls = _stub(monkeypatch, default_module, 'PlaybackWindow')
+    monkeypatch.setattr(sys, 'argv', ['default.py', 'play', str(cid)])
+
+    default_module.run()
+
+    assert playback_calls == []
+    assert xbmc.executebuiltin_calls == ['ActivateWindow(13005)']

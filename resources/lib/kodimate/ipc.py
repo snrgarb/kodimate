@@ -222,6 +222,19 @@ class InstanceLock(object):
             _write_window_stack([], window)
 
 
+def instance_running(window=None, clock=None):
+    """True while a live Kodimate script holds the InstanceLock: a token with
+    a heartbeat younger than INSTANCE_STALE_SECONDS. Read-only, for callers
+    (the plugin source) that hand off to the script rather than run it."""
+    raw = (window or _default_window()).getProperty(_INSTANCE_KEY)
+    token, _, beat = raw.partition(';')
+    try:
+        beat = float(beat)
+    except ValueError:
+        return False
+    return bool(token) and (clock or time.time)() - beat < INSTANCE_STALE_SECONDS
+
+
 def open_window_ids(window=None):
     """Ids of the open Kodimate windows, bottom to top."""
     raw = (window or _default_window()).getProperty(_WINDOW_STACK_KEY)

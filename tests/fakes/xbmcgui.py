@@ -33,13 +33,45 @@ class Action(object):
         return self._id
 
 
+class InfoTagVideo(object):
+    """Records what Kodimate sets; `values` keyed by setter name minus 'set'."""
+
+    def __init__(self):
+        self.values = {}
+
+    def setTitle(self, title):
+        self.values['Title'] = title
+
+    def setPlot(self, plot):
+        self.values['Plot'] = plot
+
+    def setTvShowTitle(self, title):
+        self.values['TvShowTitle'] = title
+
+    def setDuration(self, seconds):
+        self.values['Duration'] = seconds
+
+    def setResumePoint(self, time, totalTime=0.0):
+        self.values['ResumePoint'] = (time, totalTime)
+
+
 class ListItem(object):
-    def __init__(self, label='', label2='', path=''):
+    def __init__(self, label='', label2='', path='', offscreen=False):
         self._label = label
         self._label2 = label2
         self._path = path
         self._properties = {}
         self._art = {}
+        self._video_info_tag = None
+        self.context_menu = []
+
+    def getVideoInfoTag(self):
+        if self._video_info_tag is None:
+            self._video_info_tag = InfoTagVideo()
+        return self._video_info_tag
+
+    def addContextMenuItems(self, items, replaceItems=False):
+        self.context_menu.extend(items)
 
     def getPath(self):
         return self._path

@@ -47,6 +47,7 @@ def test_deploy_sh_builds_versioned_zip_with_expected_contents():
         required = [
             "script.kodimate/addon.xml",
             "script.kodimate/default.py",
+            "script.kodimate/plugin.py",
             "script.kodimate/service.py",
             "script.kodimate/icon.png",
             "script.kodimate/fanart.jpg",

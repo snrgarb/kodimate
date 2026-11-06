@@ -206,3 +206,15 @@ def open_db(path):
     conn = _connect(path)
     migrate(conn)
     return conn
+
+
+def open_db_read_only(path):
+    """Connection for a reader that must never write (the plugin source's
+    widget builds): the same pragmas, no migration, `query_only` on. None
+    when the database does not exist yet (Kodimate never ran). The schema is
+    whatever the script or service last migrated it to."""
+    if not os.path.exists(path):
+        return None
+    conn = _connect(path)
+    conn.execute("PRAGMA query_only=ON")
+    return conn
