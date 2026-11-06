@@ -435,143 +435,148 @@
             <textcolor>ff808080</textcolor>
             <wrapmultiline>true</wrapmultiline>
         </control>
+        <!-- Time header: each label is left-aligned at its half-hour's x
+             (TiviMate-style). posx here is only the initial value;
+             GuideWindow._update_header repositions them with
+             guide.header_label_xs and sets guide_headerN_hidden on the
+             label the now badge overlaps. -->
         <control type="label" id="510">
-            <posx>685</posx>
+            <posx>693</posx>
             <posy>300</posy>
-            <width>206</width>
+            <width>198</width>
             <height>36</height>
             <label>$INFO[Window.Property(guide_header0)]</label>
-            <align>center</align>
+            <align>left</align>
             <aligny>center</aligny>
             <textcolor>ffaaaaaa</textcolor>
-            <visible>!String.IsEqual(Window.Property(guide_header_now),0)</visible>
+            <visible>!String.IsEqual(Window.Property(guide_header_now),0) + String.IsEmpty(Window.Property(guide_header0_hidden))</visible>
         </control>
-        <control type="label">
-            <posx>685</posx>
+        <control type="label" id="540">
+            <posx>693</posx>
             <posy>300</posy>
-            <width>206</width>
+            <width>198</width>
             <height>36</height>
             <label>$INFO[Window.Property(guide_header0)]</label>
-            <align>center</align>
+            <align>left</align>
             <aligny>center</aligny>
             <font>font12</font>
             <textcolor>ffffffff</textcolor>
-            <visible>String.IsEqual(Window.Property(guide_header_now),0)</visible>
+            <visible>String.IsEqual(Window.Property(guide_header_now),0) + String.IsEmpty(Window.Property(guide_header0_hidden))</visible>
         </control>
         <control type="label" id="511">
-            <posx>891</posx>
+            <posx>899</posx>
             <posy>300</posy>
-            <width>206</width>
+            <width>198</width>
             <height>36</height>
             <label>$INFO[Window.Property(guide_header1)]</label>
-            <align>center</align>
+            <align>left</align>
             <aligny>center</aligny>
             <textcolor>ffaaaaaa</textcolor>
-            <visible>!String.IsEqual(Window.Property(guide_header_now),1)</visible>
+            <visible>!String.IsEqual(Window.Property(guide_header_now),1) + String.IsEmpty(Window.Property(guide_header1_hidden))</visible>
         </control>
-        <control type="label">
-            <posx>891</posx>
+        <control type="label" id="541">
+            <posx>899</posx>
             <posy>300</posy>
-            <width>206</width>
+            <width>198</width>
             <height>36</height>
             <label>$INFO[Window.Property(guide_header1)]</label>
-            <align>center</align>
+            <align>left</align>
             <aligny>center</aligny>
             <font>font12</font>
             <textcolor>ffffffff</textcolor>
-            <visible>String.IsEqual(Window.Property(guide_header_now),1)</visible>
+            <visible>String.IsEqual(Window.Property(guide_header_now),1) + String.IsEmpty(Window.Property(guide_header1_hidden))</visible>
         </control>
         <control type="label" id="512">
-            <posx>1097</posx>
+            <posx>1105</posx>
             <posy>300</posy>
-            <width>206</width>
+            <width>198</width>
             <height>36</height>
             <label>$INFO[Window.Property(guide_header2)]</label>
-            <align>center</align>
+            <align>left</align>
             <aligny>center</aligny>
             <textcolor>ffaaaaaa</textcolor>
-            <visible>!String.IsEqual(Window.Property(guide_header_now),2)</visible>
+            <visible>!String.IsEqual(Window.Property(guide_header_now),2) + String.IsEmpty(Window.Property(guide_header2_hidden))</visible>
         </control>
-        <control type="label">
-            <posx>1097</posx>
+        <control type="label" id="542">
+            <posx>1105</posx>
             <posy>300</posy>
-            <width>206</width>
+            <width>198</width>
             <height>36</height>
             <label>$INFO[Window.Property(guide_header2)]</label>
-            <align>center</align>
+            <align>left</align>
             <aligny>center</aligny>
             <font>font12</font>
             <textcolor>ffffffff</textcolor>
-            <visible>String.IsEqual(Window.Property(guide_header_now),2)</visible>
+            <visible>String.IsEqual(Window.Property(guide_header_now),2) + String.IsEmpty(Window.Property(guide_header2_hidden))</visible>
         </control>
         <control type="label" id="513">
-            <posx>1303</posx>
+            <posx>1311</posx>
             <posy>300</posy>
-            <width>206</width>
+            <width>198</width>
             <height>36</height>
             <label>$INFO[Window.Property(guide_header3)]</label>
-            <align>center</align>
+            <align>left</align>
             <aligny>center</aligny>
             <textcolor>ffaaaaaa</textcolor>
-            <visible>!String.IsEqual(Window.Property(guide_header_now),3)</visible>
+            <visible>!String.IsEqual(Window.Property(guide_header_now),3) + String.IsEmpty(Window.Property(guide_header3_hidden))</visible>
         </control>
-        <control type="label">
-            <posx>1303</posx>
+        <control type="label" id="543">
+            <posx>1311</posx>
             <posy>300</posy>
-            <width>206</width>
+            <width>198</width>
             <height>36</height>
             <label>$INFO[Window.Property(guide_header3)]</label>
-            <align>center</align>
+            <align>left</align>
             <aligny>center</aligny>
             <font>font12</font>
             <textcolor>ffffffff</textcolor>
-            <visible>String.IsEqual(Window.Property(guide_header_now),3)</visible>
+            <visible>String.IsEqual(Window.Property(guide_header_now),3) + String.IsEmpty(Window.Property(guide_header3_hidden))</visible>
         </control>
         <control type="label" id="514">
-            <posx>1509</posx>
+            <posx>1516</posx>
             <posy>300</posy>
-            <width>206</width>
+            <width>198</width>
             <height>36</height>
             <label>$INFO[Window.Property(guide_header4)]</label>
-            <align>center</align>
+            <align>left</align>
             <aligny>center</aligny>
             <textcolor>ffaaaaaa</textcolor>
-            <visible>!String.IsEqual(Window.Property(guide_header_now),4)</visible>
+            <visible>!String.IsEqual(Window.Property(guide_header_now),4) + String.IsEmpty(Window.Property(guide_header4_hidden))</visible>
         </control>
-        <control type="label">
-            <posx>1509</posx>
+        <control type="label" id="544">
+            <posx>1516</posx>
             <posy>300</posy>
-            <width>206</width>
+            <width>198</width>
             <height>36</height>
             <label>$INFO[Window.Property(guide_header4)]</label>
-            <align>center</align>
+            <align>left</align>
             <aligny>center</aligny>
             <font>font12</font>
             <textcolor>ffffffff</textcolor>
-            <visible>String.IsEqual(Window.Property(guide_header_now),4)</visible>
+            <visible>String.IsEqual(Window.Property(guide_header_now),4) + String.IsEmpty(Window.Property(guide_header4_hidden))</visible>
         </control>
         <control type="label" id="515">
-            <posx>1715</posx>
+            <posx>1722</posx>
             <posy>300</posy>
-            <width>205</width>
+            <width>198</width>
             <height>36</height>
             <label>$INFO[Window.Property(guide_header5)]</label>
-            <align>center</align>
+            <align>left</align>
             <aligny>center</aligny>
             <textcolor>ffaaaaaa</textcolor>
-            <visible>!String.IsEqual(Window.Property(guide_header_now),5)</visible>
+            <visible>!String.IsEqual(Window.Property(guide_header_now),5) + String.IsEmpty(Window.Property(guide_header5_hidden))</visible>
         </control>
-        <control type="label">
-            <posx>1715</posx>
+        <control type="label" id="545">
+            <posx>1722</posx>
             <posy>300</posy>
-            <width>205</width>
+            <width>198</width>
             <height>36</height>
             <label>$INFO[Window.Property(guide_header5)]</label>
-            <align>center</align>
+            <align>left</align>
             <aligny>center</aligny>
             <font>font12</font>
             <textcolor>ffffffff</textcolor>
-            <visible>String.IsEqual(Window.Property(guide_header_now),5)</visible>
+            <visible>String.IsEqual(Window.Property(guide_header_now),5) + String.IsEmpty(Window.Property(guide_header5_hidden))</visible>
         </control>
 
         <control type="image" id="516">

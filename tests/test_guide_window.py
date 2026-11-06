@@ -3630,3 +3630,86 @@ def test_a_modal_loop_that_ends_without_close_stops_the_now_tick(tmp_path):
         assert scheduler.pending_count() == 0
     finally:
         conn.close()
+
+
+# -- time header labels sit at their slot start; the badge hides what it covers --
+
+def _header_window(conn, monkeypatch, minutes_past):
+    monkeypatch.setattr(win_guide, 'datetime', _FakeDatetime)
+    _FakeDatetime._now = datetime(2026, 11, 6, 12, 0)
+    pid = _provider(conn)
+    _channel(conn, pid, "a", "Alpha", 0)
+    window = _window_with_scheduler(conn)
+    _FakeDatetime._now = window._viewport_start + timedelta(minutes=minutes_past)
+    window._refresh_now_marker()
+    return window
+
+
+def _hidden_slots(window):
+    return [i for i in range(win_guide._HEADER_SLOTS)
+            if window.getProperty('guide_header%d_hidden' % i) == 'true']
+
+
+def test_header_labels_are_placed_at_their_slot_start(tmp_path, monkeypatch):
+    conn = _conn(tmp_path)
+    try:
+        window = _header_window(conn, monkeypatch, 20)
+        expected = guide.header_label_xs(
+            window._viewport_start, win_guide._GRID_X, win_guide._GRID_WIDTH,
+            slots=win_guide._HEADER_SLOTS, slot_minutes=win_guide._SLOT_MINUTES,
+            padding=win_guide._HEADER_LABEL_PADDING)
+        assert expected[0] == win_guide._GRID_X + win_guide._HEADER_LABEL_PADDING
+        for i in range(win_guide._HEADER_SLOTS):
+            for control_id in (win_guide._HEADER_LABEL_IDS[i], win_guide._HEADER_NOW_LABEL_IDS[i]):
+                assert window.getControl(control_id).getX() == expected[i]
+                assert window.getControl(control_id).getY() == win_guide._STRIP_HEIGHT
+    finally:
+        conn.close()
+
+
+def test_now_line_uses_the_same_mapping_as_the_header(tmp_path, monkeypatch):
+    conn = _conn(tmp_path)
+    try:
+        window = _header_window(conn, monkeypatch, 30)
+        # Exactly on the second slot's boundary: the line sits on its left edge.
+        label_x = window.getControl(win_guide._HEADER_LABEL_IDS[1]).getX()
+        assert window.now_line.getX() == label_x - win_guide._HEADER_LABEL_PADDING
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize('minutes_past, hidden', [
+    (2, [0]),    # hh:02 -- badge sits on the hh:00 label
+    (11, [0]),   # hh:11 -- badge still clips the hh:00 label's right side
+    (20, []),    # hh:20 -- clear of both labels
+    (29, [1]),   # hh:29 -- badge reaches into the hh:30 label
+    (32, [1]),
+])
+def test_now_badge_hides_the_label_it_overlaps(tmp_path, monkeypatch, minutes_past, hidden):
+    conn = _conn(tmp_path)
+    try:
+        window = _header_window(conn, monkeypatch, minutes_past)
+        assert _hidden_slots(window) == hidden
+    finally:
+        conn.close()
+
+
+def test_no_label_hidden_when_now_is_outside_the_viewport(tmp_path, monkeypatch):
+    conn = _conn(tmp_path)
+    try:
+        window = _header_window(conn, monkeypatch, 2)
+        window._skip_viewport(guide.SKIP_HOURS)
+        assert _hidden_slots(window) == []
+    finally:
+        conn.close()
+
+
+def test_skin_header_labels_are_left_aligned_and_honour_the_hidden_flag():
+    root = ET.parse(_SKIN_XML).getroot()
+    by_id = {c.get('id'): c for c in root.iter('control') if c.get('id')}
+    for i in range(win_guide._HEADER_SLOTS):
+        for control_id in (win_guide._HEADER_LABEL_IDS[i], win_guide._HEADER_NOW_LABEL_IDS[i]):
+            control = by_id[str(control_id)]
+            assert control.findtext('label') == '$INFO[Window.Property(guide_header%d)]' % i
+            assert control.findtext('align', 'left') == 'left'
+            assert 'String.IsEmpty(Window.Property(guide_header%d_hidden))' % i in control.findtext('visible')

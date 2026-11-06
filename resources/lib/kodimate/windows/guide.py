@@ -53,6 +53,13 @@ _STRIP_PROGRESS_WIDTH = 300  # matches the skin's row-3 progress track width
 
 _HEADER_SLOTS = 6  # 3 hours in 30-minute slots
 _SLOT_MINUTES = 30
+# Each slot has a grey label and a white "now slot" twin (skin XML); both
+# are positioned from Python with guide.header_label_xs.
+_HEADER_LABEL_IDS = (510, 511, 512, 513, 514, 515)
+_HEADER_NOW_LABEL_IDS = (540, 541, 542, 543, 544, 545)
+_HEADER_LABEL_PADDING = 8  # matches the programme cells' title padding
+# Rendered width of an "HH:MM" header label, for the badge-overlap rule.
+_HEADER_LABEL_TEXT_WIDTH = 80
 
 _NOW_BADGE_IMAGE_ID = 516
 _NOW_BADGE_LABEL_ID = 517
@@ -725,28 +732,47 @@ class GuideWindow(BaseWindow):
         self.now_line.setColorDiffuse('FFFF3333')
         self._update_now_line()
 
+    def _now_line_x(self, now):
+        """Screen x of the now-line, or None when now is outside the
+        viewport. Same time->x mapping as the cells and header labels."""
+        if not (self._viewport_start <= now <= guide.viewport_end(self._viewport_start)):
+            return None
+        return _GRID_X + int(round(guide.time_x(now, self._viewport_start, _GRID_WIDTH)))
+
+    @staticmethod
+    def _now_badge_x(line_x):
+        # Kept inside the timeline so it never covers the day label in the
+        # column left of it.
+        return guide.now_badge_x(line_x, _GRID_X, _GRID_X + _GRID_WIDTH, _NOW_BADGE_WIDTH)
+
     def _update_now_line(self):
-        now = datetime.utcnow()
-        minutes_from_view = (now - self._viewport_start).total_seconds() / 60.0
-        px_per_min = _GRID_WIDTH / float(guide.VISIBLE_HOURS * 60)
-        visible = 0 <= minutes_from_view <= guide.VISIBLE_HOURS * 60
-        x = int(_GRID_X + minutes_from_view * px_per_min) if visible else None
+        x = self._now_line_x(datetime.utcnow())
+        visible = x is not None
         self.now_line.setVisible(visible)
         if visible:
             self.now_line.setPosition(x, _STRIP_HEIGHT + _HEADER_HEIGHT)
-            # Kept inside the timeline so it never covers the day label in
-            # the column left of it.
-            badge_x = guide.now_badge_x(x, _GRID_X, _GRID_X + _GRID_WIDTH, _NOW_BADGE_WIDTH)
+            badge_x = self._now_badge_x(x)
             self.getControl(_NOW_BADGE_IMAGE_ID).setPosition(badge_x, _NOW_BADGE_Y)
             self.getControl(_NOW_BADGE_LABEL_ID).setPosition(badge_x, _NOW_BADGE_Y)
 
     def _update_header(self):
         now = datetime.utcnow()
+        slot = guide.header_now_slot(self._viewport_start, now)
+        badge_x = self._now_badge_x(self._now_line_x(now)) if slot is not None else None
+        label_xs = guide.header_label_xs(
+            self._viewport_start, _GRID_X, _GRID_WIDTH,
+            slots=_HEADER_SLOTS, slot_minutes=_SLOT_MINUTES, padding=_HEADER_LABEL_PADDING)
         for i in range(_HEADER_SLOTS):
             t = self._viewport_start + timedelta(minutes=i * _SLOT_MINUTES)
             local_t = guide.utc_to_local(t, self._tz)
             self.setProperty('guide_header%d' % i, local_t.strftime('%H:%M'))
-        slot = guide.header_now_slot(self._viewport_start, now)
+            for control_id in (_HEADER_LABEL_IDS[i], _HEADER_NOW_LABEL_IDS[i]):
+                self.getControl(control_id).setPosition(label_xs[i], _STRIP_HEIGHT)
+            # TiviMate hides the time label the now badge sits on rather
+            # than leaving it half-covered.
+            hidden = badge_x is not None and guide.badge_covers_label(
+                label_xs[i], _HEADER_LABEL_TEXT_WIDTH, badge_x, _NOW_BADGE_WIDTH)
+            self.setProperty('guide_header%d_hidden' % i, 'true' if hidden else '')
         self.setProperty('guide_header_now', str(slot) if slot is not None else '')
         self.setProperty(
             'guide_now_label', guide.utc_to_local(now, self._tz).strftime('%H:%M') if slot is not None else ''

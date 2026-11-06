@@ -944,3 +944,45 @@ def test_compute_top_row_with_no_selection_stays_at_zero():
     # Kodi reports -1 as the selected position of an empty list.
     assert guide.compute_top_row(0, -1, visible_rows=6) == 0
     assert guide.compute_top_row(3, -1, visible_rows=6) == 0
+
+
+# -- time header: one time->x mapping, left-aligned labels, badge overlap ----
+
+def test_time_x_is_zero_at_viewport_start_and_grid_width_at_its_end():
+    start = datetime(2026, 1, 1, 12, 30)
+    assert guide.time_x(start, start, 1235) == 0
+    assert guide.time_x(start + timedelta(hours=3), start, 1235) == 1235
+    assert guide.time_x(start + timedelta(minutes=30), start, 1200) == 200
+
+
+def test_header_label_xs_sit_at_each_slot_start_not_its_centre():
+    start = datetime(2026, 1, 1, 12, 30)
+    xs = guide.header_label_xs(start, 685, 1235, slots=6, slot_minutes=30, padding=8)
+    assert len(xs) == 6
+    # 12:30 starts at the timeline's left edge, 13:00 one slot (205.8 px) later.
+    assert xs[0] == 685 + 8
+    assert xs[1] == 685 + 206 + 8
+    for i, x in enumerate(xs):
+        slot_x = 685 + int(round(guide.time_x(start + timedelta(minutes=30 * i), start, 1235)))
+        assert x == slot_x + 8
+
+
+def test_header_label_xs_share_the_cell_mapping():
+    # A programme starting on a slot boundary has its cell's left edge
+    # exactly at that slot's label (minus padding).
+    start = datetime(2026, 1, 1, 12, 30)
+    programmes = [{'start': start + timedelta(minutes=90), 'end': start + timedelta(minutes=150),
+                   'title': 'P'}]
+    cells = guide.cell_layout(programmes, start, 1235, 'No info')
+    real = [c for c in cells if not c['filler']][0]
+    xs = guide.header_label_xs(start, 685, 1235, slots=6, slot_minutes=30, padding=8)
+    assert 685 + real['x'] == xs[3] - 8
+
+
+def test_badge_covers_label_only_when_it_overlaps_the_text():
+    # Label text spans [693, 765); badge 80 px wide.
+    assert guide.badge_covers_label(693, 72, 685, 80) is True     # badge at the left edge
+    assert guide.badge_covers_label(693, 72, 720, 80) is True     # clips the right side
+    assert guide.badge_covers_label(693, 72, 765, 80) is False    # touching, not overlapping
+    assert guide.badge_covers_label(899, 72, 820, 80) is True     # reaching into the next label
+    assert guide.badge_covers_label(899, 72, 819, 80) is False

@@ -59,6 +59,31 @@ def viewport_end(viewport_start):
     return viewport_start + timedelta(hours=VISIBLE_HOURS)
 
 
+def time_x(t, viewport_start, grid_width):
+    """The Guide's single time->x mapping: horizontal offset (float px)
+    of time t from the timeline's left edge, for a VISIBLE_HOURS viewport
+    spread across grid_width pixels. Programme cells, the now-line and the
+    time header labels all position themselves through this."""
+    return (t - viewport_start).total_seconds() / 60.0 * grid_width / float(VISIBLE_HOURS * 60)
+
+
+def header_label_xs(viewport_start, grid_x, grid_width, slots, slot_minutes, padding):
+    """Left x of each time header label: the label's text starts at its
+    slot's time (plus `padding`), TiviMate-style, not centred in the slot."""
+    return [
+        grid_x + int(round(time_x(viewport_start + timedelta(minutes=i * slot_minutes),
+                                  viewport_start, grid_width))) + padding
+        for i in range(slots)
+    ]
+
+
+def badge_covers_label(label_x, label_text_width, badge_x, badge_width):
+    """Whether the now badge [badge_x, badge_x + badge_width) overlaps a
+    time label's text [label_x, label_x + label_text_width). Such a label
+    is hidden rather than left half-covered."""
+    return label_x < badge_x + badge_width and badge_x < label_x + label_text_width
+
+
 def _elapsed_fraction(seg_start, seg_end, now):
     if not (seg_start <= now < seg_end):
         return None
@@ -83,11 +108,10 @@ def cell_layout(programmes, viewport_start, grid_width, no_info_title, now=None)
     (viewport- and truncation-clipped) span that has elapsed at `now`, so
     the progress bar always ends exactly at the now-line."""
     end = viewport_end(viewport_start)
-    px_per_min = grid_width / float(VISIBLE_HOURS * 60)
 
     def _rect(seg_start, seg_end):
-        x = (seg_start - viewport_start).total_seconds() / 60.0 * px_per_min
-        width = max(1, (seg_end - seg_start).total_seconds() / 60.0 * px_per_min)
+        x = time_x(seg_start, viewport_start, grid_width)
+        width = max(1, time_x(seg_end, seg_start, grid_width))
         return int(round(x)), int(round(width))
 
     def _progress(seg_start, seg_end):
@@ -112,7 +136,7 @@ def cell_layout(programmes, viewport_start, grid_width, no_info_title, now=None)
         seg_end = min(programme['end'], end)
         if seg_start < cursor and cells and not cells[-1]['filler']:
             prev = cells[-1]
-            raw_width = (seg_start - prev_seg_start).total_seconds() / 60.0 * px_per_min
+            raw_width = time_x(seg_start, prev_seg_start, grid_width)
             if seg_start <= prev_seg_start or raw_width < 1:
                 cells.pop()
             else:
