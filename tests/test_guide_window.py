@@ -1174,6 +1174,106 @@ def test_ok_on_filler_cell_does_not_open_dialog(tmp_path):
         conn.close()
 
 
+def test_ok_on_no_information_cell_covering_now_plays_the_channel_live(tmp_path):
+    # TiviMate starts the channel from a "No information" cell that covers
+    # now; channels with no EPG at all have nothing else to press in the grid.
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        window, dialog_cls, playback_cls = _guide_window_with_fakes(conn, None)
+        window._cursor_time = datetime.utcnow()
+        window._zone = 'grid'
+        window._relayout()
+        cell = window._find_cell(window._focused_row_index(), window._cursor_time)
+        assert cell['filler'] is True
+
+        window.onClick(CHANNEL_LIST_ID)
+
+        assert dialog_cls.opened_with is None
+        assert playback_cls.opened_with is not None
+        assert playback_cls.opened_with['snapshot']['channel_key'] == 'a'
+        assert 'catchup' not in playback_cls.opened_with
+    finally:
+        conn.close()
+
+
+def test_ok_on_no_information_gap_between_programmes_covering_now_plays_live(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0, epg_channel_id="x1")
+        eid = _epg_source(conn, pid)
+        window, dialog_cls, playback_cls = _guide_window_with_fakes(conn, None)
+        now_snapshot = datetime.utcnow()
+        _programme(conn, eid, "x1", guide.format_iso(now_snapshot + timedelta(minutes=20)),
+                   guide.format_iso(now_snapshot + timedelta(minutes=40)), "Later Show")
+        window._load_programmes()
+        window._cursor_time = now_snapshot
+        window._zone = 'grid'
+        window._relayout()
+
+        window.onClick(CHANNEL_LIST_ID)
+
+        assert dialog_cls.opened_with is None
+        assert playback_cls.opened_with['snapshot']['channel_key'] == 'a'
+    finally:
+        conn.close()
+
+
+def test_ok_on_a_future_no_information_cell_does_nothing(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0, epg_channel_id="x1")
+        eid = _epg_source(conn, pid)
+        window, dialog_cls, playback_cls = _guide_window_with_fakes(conn, None)
+        now_snapshot = datetime.utcnow()
+        _programme(conn, eid, "x1", guide.format_iso(now_snapshot - timedelta(minutes=10)),
+                   guide.format_iso(now_snapshot + timedelta(minutes=10)), "Live Show")
+        window._load_programmes()
+        window._cursor_time = now_snapshot + timedelta(minutes=30)
+        window._zone = 'grid'
+        window._relayout()
+        cell = window._find_cell(window._focused_row_index(), window._cursor_time)
+        assert cell['filler'] is True
+
+        window.onClick(CHANNEL_LIST_ID)
+
+        assert dialog_cls.opened_with is None
+        assert playback_cls.opened_with is None
+    finally:
+        conn.close()
+
+
+def test_ok_on_a_past_no_information_cell_does_nothing(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0, epg_channel_id="x1")
+        eid = _epg_source(conn, pid)
+        window, dialog_cls, playback_cls = _guide_window_with_fakes(conn, None)
+        now_snapshot = datetime.utcnow()
+        t0 = window._viewport_start
+        if now_snapshot - t0 < timedelta(minutes=2):
+            pytest.skip('no room for a past gap this close to the viewport start')
+        _programme(conn, eid, "x1", guide.format_iso(now_snapshot - timedelta(minutes=1)),
+                   guide.format_iso(now_snapshot + timedelta(minutes=10)), "Live Show")
+        window._load_programmes()
+        window._cursor_time = t0
+        window._zone = 'grid'
+        window._relayout()
+        cell = window._find_cell(window._focused_row_index(), window._cursor_time)
+        assert cell['filler'] is True
+
+        window.onClick(CHANNEL_LIST_ID)
+
+        assert dialog_cls.opened_with is None
+        assert playback_cls.opened_with is None
+    finally:
+        conn.close()
+
+
 def test_generation_change_keeps_channel_focus_and_viewport_offset(tmp_path):
     conn = _conn(tmp_path)
     try:

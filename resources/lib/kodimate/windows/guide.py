@@ -481,10 +481,25 @@ class GuideWindow(BaseWindow):
             return
         with self._lock:
             found = self._focused_grid_cell()
+            live_filler = found is None and self._focused_filler_covers_now()
+        if live_filler:
+            # TiviMate starts the channel from a "No information" cell that
+            # covers now (channels with no EPG have nothing else to press in
+            # the grid). A past or future one has nothing to play: no-op.
+            self._play_selected_channel()
+            return
         if found is None:
             return
         channel_index, cell = found
         self._open_programme_info(channel_index, cell)
+
+    def _focused_filler_covers_now(self):
+        """True when the focused grid row's cursor cell is a "No information"
+        filler whose span includes now. Caller holds _lock."""
+        cell = self._find_cell(self._focused_row_index(), self._cursor_time)
+        if cell is None or not cell.get('filler'):
+            return False
+        return cell['start'] <= datetime.utcnow() < cell['end']
 
     def _open_programme_info(self, channel_index, programme):
         """Open the shared Programme info dialog for `programme` (a cell or
