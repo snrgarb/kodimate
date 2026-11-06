@@ -8,7 +8,7 @@ import xbmc
 import xbmcgui
 import xbmcplugin
 
-from kodimate import db, plugin
+from kodimate import db, history, plugin
 
 NOW = datetime(2026, 11, 6, 10, 15, 0)
 
@@ -21,6 +21,7 @@ NOW = datetime(2026, 11, 6, 10, 15, 0)
     ('?reload=123', ('root',)),
     ('?widget=favourites', ('widget', 'favourites')),
     ('?widget=favourites&reload=42', ('widget', 'favourites')),
+    ('?widget=recent', ('widget', 'recent')),
     ('?widget=nope', ('unknown',)),
     ('?action=play&channel=12', ('play', '12')),
     ('?action=guide&channel=12', ('guide', '12')),
@@ -192,6 +193,40 @@ def test_widget_with_no_database_yet_is_an_empty_directory(profile):
     assert xbmcplugin.directories[3]['items'] == []
     assert xbmcplugin.directories[3]['end']['succeeded'] is True
     assert not os.path.exists(os.path.join(str(profile), 'kodimate.db'))
+
+
+def test_recent_widget_lists_last_watched_newest_first(profile):
+    conn = db.open_db(os.path.join(str(profile), 'kodimate.db'))
+    pid = _provider(conn)
+    a = _channel(conn, pid, 'a')
+    b = _channel(conn, pid, 'b')
+    history.record_played(conn, pid, 'a', '2026-11-06T09:00:00Z')
+    history.record_played(conn, pid, 'b', '2026-11-06T09:05:00Z')
+    conn.close()
+
+    plugin.run(['plugin://script.kodimate/', '4', '?widget=recent'], now=NOW, tz=timezone.utc)
+
+    directory = xbmcplugin.directories[4]
+    assert directory['end'] == {'succeeded': True, 'cacheToDisc': False}
+    assert [url for url, _, _ in directory['items']] == [
+        'plugin://script.kodimate/?action=play&channel={0}'.format(b),
+        'plugin://script.kodimate/?action=play&channel={0}'.format(a),
+    ]
+    assert all(is_folder is False for _, _, is_folder in directory['items'])
+
+
+def test_recent_widget_on_a_database_not_yet_migrated_is_an_empty_directory(profile):
+    path = os.path.join(str(profile), 'kodimate.db')
+    conn = db.open_db(path)
+    _channel(conn, _provider(conn), 'a')
+    conn.execute("DROP TABLE channel_history")
+    conn.execute("UPDATE meta SET value = '5' WHERE key = 'schema_version'")
+    conn.close()
+
+    plugin.run(['plugin://script.kodimate/', '4', '?widget=recent'], now=NOW)
+
+    assert xbmcplugin.directories[4]['items'] == []
+    assert xbmcplugin.directories[4]['end']['succeeded'] is True
 
 
 def test_widget_never_writes_the_database(profile):

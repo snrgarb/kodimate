@@ -130,6 +130,10 @@ The screen a playback session was started from (Live TV view, Catch-up browser);
 A user-marked Channel, held in a single flat user-ordered list; there are no multiple lists.
 _Avoid_: Bookmark
 
+**Recent**:
+The Channels whose Playback Sessions most recently reached Playing, newest first, one entry per Channel (playing it again moves it to the top). A Catch-up session counts against its Channel; a session that never reaches Playing does not count. Kept per Channel Key like Overrides, so it survives Refresh; the newest 50 are kept, and the Recent Widget shows up to 20, skipping Hidden, Stale, Disabled and Deleted.
+_Avoid_: history, recently played, last watched
+
 **Widget**:
 A read-only directory of Channels that Kodimate serves as a plugin source (`plugin://script.kodimate/?widget=...`) for a skin to show as a home-screen row, e.g. Favourites. Each tile shows the Channel's airing Programme (or "No information") with its progress; selecting it hands the Channel to the Kodimate script, which plays it in its own player. A Widget excludes Hidden, Stale, Disabled and Deleted, like the Guide, and never writes or triggers a Refresh (ADR 0008).
 _Avoid_: shelf, row, home menu

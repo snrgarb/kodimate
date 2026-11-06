@@ -461,6 +461,8 @@ def test_refresh_one_purges_soft_deleted_provider(tmp_path):
         "VALUES (1, 'k', 'n', 'n', 'http://x')"
     )
     conn.execute("INSERT INTO channel_override (provider_id, channel_key) VALUES (1, 'k')")
+    conn.execute("INSERT INTO channel_history (provider_id, channel_key, last_played_at) "
+                 "VALUES (1, 'k', '2024-01-01T00:00:00Z')")
     props = FakeProps()
     notify = FakeNotify()
     props.set('refresh_request', '1')
@@ -472,6 +474,7 @@ def test_refresh_one_purges_soft_deleted_provider(tmp_path):
     assert conn.execute("SELECT COUNT(*) FROM channel WHERE provider_id = 1").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM channel_group WHERE provider_id = 1").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM channel_override WHERE provider_id = 1").fetchone()[0] == 0
+    assert conn.execute("SELECT COUNT(*) FROM channel_history WHERE provider_id = 1").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM epg_source WHERE provider_id = 1").fetchone()[0] == 0
     assert conn.execute("SELECT COUNT(*) FROM programme").fetchone()[0] == 0
     assert props.get('db_generation') == '1'
