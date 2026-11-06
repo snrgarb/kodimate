@@ -370,7 +370,10 @@ class GuideWindow(BaseWindow):
         self._load_programmes()
         self._relayout()
         self._render_panel()
-        self._render_channel_panel(keep_index=self._channel_index_of(panel_key, new_index))
+        # The panel's rows follow the column's channel, unless the panel has
+        # focus: then the row the user is on stays selected.
+        panel_index = self._channel_index_of(panel_key, new_index) if self._zone == 'panel' else new_index
+        self._render_channel_panel(keep_index=panel_index)
 
     def _channel_index_of(self, key, fallback):
         """Index in _channel_rows of the (provider_id, channel_key) `key`,
@@ -1367,6 +1370,10 @@ class GuideWindow(BaseWindow):
         prev_selected = self._last_selected
         if selected == prev_selected:
             return
+        # The Channel panel's selected row tracks the column's channel (its
+        # rows are the column's, same order). selectItem only: no focus
+        # change, no re-render.
+        self.getControl(PANEL_CHANNELS_ID).selectItem(selected)
 
         prev_top = self._top_row
         new_top = guide.compute_top_row(self._top_row, selected, visible_rows=_VISIBLE_ROWS)

@@ -1720,6 +1720,66 @@ def test_left_from_column_focuses_channel_rows_on_the_same_channel(tmp_path):
         conn.close()
 
 
+def test_panel_selection_follows_column_on_every_vertical_move_without_focus_or_relist(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        for i, name in enumerate(("Alpha", "Beta", "Gamma", "Delta")):
+            _channel(conn, pid, name.lower(), name, i, epg_channel_id="x%d" % i)
+        window = _window(conn)
+        column = window.getControl(CHANNEL_LIST_ID)
+        panel = window.getControl(win_guide.PANEL_CHANNELS_ID)
+        panel_items = list(panel._items)
+
+        column.selectItem(2)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_DOWN))  # in the column
+        assert panel.getSelectedPosition() == 2
+        assert window.getFocusId() == CHANNEL_LIST_ID
+
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_RIGHT))  # into the grid
+        column.selectItem(3)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_DOWN))
+        assert panel.getSelectedPosition() == 3
+        column.selectItem(1)
+        window.onAction(xbmcgui.Action(win_guide._ACTION_PAGE_UP))
+        assert panel.getSelectedPosition() == 1
+        assert window.getFocusId() == CHANNEL_LIST_ID
+        assert panel._items == panel_items  # selected, not re-listed
+    finally:
+        conn.close()
+
+
+def test_panel_selection_follows_column_across_refresh_and_filter_change(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid, _gid = _sports_setup(conn)
+        _channel(conn, pid, "c", "Gamma", 2)
+        window = _window(conn)
+        column = window.getControl(CHANNEL_LIST_ID)
+        panel = window.getControl(win_guide.PANEL_CHANNELS_ID)
+        column.selectItem(1)  # Beta
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_DOWN))
+        panel.selectItem(2)  # out of step (Gamma): the refresh puts it back
+
+        _channel(conn, pid, "0", "Aardvark", -1)  # lands above Beta
+        _bump_generation(2)
+        _notify_refreshed(window)
+
+        assert column.getSelectedPosition() == 2
+        assert panel.getSelectedPosition() == 2
+        assert panel.getSelectedItem().getLabel() == 'Beta'
+
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))  # Groups list
+        groups = window.getControl(win_guide.PANEL_LIST_ID)
+        groups.selectItem(3)  # 'Sports'
+        window.onClick(win_guide.PANEL_LIST_ID)
+
+        assert panel.getSelectedPosition() == column.getSelectedPosition() == 0
+        assert panel.getSelectedItem().getLabel() == 'Beta'
+    finally:
+        conn.close()
+
+
 def test_left_from_panel_reaches_rail(tmp_path):
     conn = _conn(tmp_path)
     try:
