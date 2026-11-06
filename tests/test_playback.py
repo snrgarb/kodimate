@@ -477,8 +477,8 @@ def test_error_then_401_fails_login_rejected_after_one_attempt():
 
     assert state.calls[-1] == ('failed', 'login_rejected')
     assert len(player.plays) == 1
-    assert 'outcome=start-failure' in logger.info_lines[-1]
-    assert 'probe=401' in logger.info_lines[-1]
+    assert 'outcome=start-failure' in logger.info_lines[-2]
+    assert 'probe=401' in logger.info_lines[-2]
 
 
 def test_429_fails_connection_limit():
@@ -677,12 +677,15 @@ def test_one_info_log_line_per_attempt_with_no_credentials():
     session.start()
     session.on_error()
 
-    assert len(logger.info_lines) == 1
-    line = logger.info_lines[0]
-    assert 'user' not in line
-    assert 'pass' not in line
-    assert '***' not in line  # URL is not included in the INFO line at all
-    assert 'panel.example' not in line
+    # One line for the Attempt, one for the session entering Failed.
+    attempt_lines = [line for line in logger.info_lines if 'Playback attempt' in line]
+    assert len(attempt_lines) == 1
+    assert len(logger.info_lines) == 2
+    for line in logger.info_lines:
+        assert 'user' not in line
+        assert 'pass' not in line
+        assert '***' not in line  # URL is not included in the INFO line at all
+        assert 'panel.example' not in line
 
 
 def test_debug_lines_emitted_for_callbacks():
@@ -1971,6 +1974,33 @@ def test_open_failure_of_every_reconnect_attempt_ends_in_failed():
     assert len(player.plays) == 1 + len(playback.RECONNECT_DELAYS)
     assert state.calls[-1] == ('failed', 'unavailable')
     assert ('stopped', None) not in state.calls
+
+
+def test_entering_failed_logs_one_info_line_with_the_reason():
+    session, player, scheduler, clock, probe, logger, state, persist = _playing_session()
+    session.on_ended()
+    for delay in playback.RECONNECT_DELAYS:
+        scheduler.advance(delay)
+        clock.advance(10)
+        session.on_open_failed()
+
+    failed = [line for line in logger.info_lines if 'session failed' in line]
+    assert failed == [logger.info_lines[-1]]
+    assert 'reason=unavailable' in failed[0]
+    assert 'channel=' + session.snapshot['channel_key'] in failed[0]
+    assert 'provider={0}'.format(session.snapshot['provider_id']) in failed[0]
+
+
+def test_failed_line_carries_a_probe_classified_reason():
+    session, player, scheduler, clock, probe, logger, state, persist = _session(
+        _xtream_snapshot(), probe_results=[401],
+    )
+    session.start()
+
+    session.on_error()
+
+    assert 'session failed' in logger.info_lines[-1]
+    assert 'reason=login_rejected' in logger.info_lines[-1]
 
 
 def test_open_failure_while_waiting_out_a_stopped_stream_is_its_teardown():

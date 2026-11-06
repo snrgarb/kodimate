@@ -722,6 +722,13 @@ class PlaybackSession(object):
         self.state = 'failed'
         self.reason = reason
         self._alive = False
+        self.logger.log(
+            'Playback session failed: reason={0} channel={1} provider={2} '
+            'phase={3} attempts={4}'.format(
+                reason, self.snapshot['channel_key'], self.snapshot['provider_id'],
+                self._phase if self._phase else '-', self._attempt_number,
+            )
+        )
         self.on_state('failed', reason)
 
     # -- attempt bookkeeping ----------------------------------------------
