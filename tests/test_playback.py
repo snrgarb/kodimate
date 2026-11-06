@@ -1154,16 +1154,118 @@ def test_retry_attempt_after_start_failure_calls_resolver_again():
     assert len(player.plays) == 2
 
 
-def test_catchup_attempt_calls_resolver():
-    resolver = RecordingResolver()
+def test_ffmpegdirect_live_timeshift_plays_original_url_without_resolving():
+    # Issue #81: the edge closes each chunk and ffmpegdirect re-requests the
+    # URL it was given, so it must get the redirecting URL, not a one-time edge.
+    resolver = RecordingResolver(results=['http://edge.example/tok1'])
+    session, player, scheduler, clock, probe, logger, state, persist = _session(
+        _m3u_snapshot(stream_url='http://host/live/u/p/42.ts', headers={'User-Agent': 'UA'}),
+        resolver=resolver, live_timeshift=True,
+    )
+
+    session.start()
+
+    assert resolver.calls == []
+    assert player.plays[0][0] == 'http://host/live/u/p/42.ts'
+    assert player.plays[0][1] == {'User-Agent': 'UA'}
+    assert player.properties[0]['inputstream'] == 'inputstream.ffmpegdirect'
+
+
+def test_ffmpegdirect_live_timeshift_reconnect_plays_original_url():
+    resolver = RecordingResolver(results=['http://edge.example/tok1', 'http://edge.example/tok2'])
+    session, player, scheduler, clock, probe, logger, state, persist = _session(
+        _m3u_snapshot(stream_url='http://host/live/u/p/42.ts'), resolver=resolver,
+        live_timeshift=True,
+    )
+
+    session.start()
+    session.on_av_started()
+    clock.advance(10)
+    session.on_ended()  # drop past 5s -> reconnecting
+    scheduler.advance(0)
+
+    assert len(player.plays) == 2
+    assert resolver.calls == []
+    assert player.plays[-1][0] == 'http://host/live/u/p/42.ts'
+
+
+def test_native_live_plays_resolved_url():
+    resolver = RecordingResolver(results=['http://edge.example/tok1'])
+    session, player, scheduler, clock, probe, logger, state, persist = _session(
+        _m3u_snapshot(stream_url='http://host/live/u/p/42.ts', headers={'User-Agent': 'UA'}),
+        resolver=resolver, live_timeshift=False,
+    )
+
+    session.start()
+
+    assert resolver.calls == [('http://host/live/u/p/42.ts', {'User-Agent': 'UA'})]
+    assert player.plays[0][0] == 'http://edge.example/tok1'
+    assert player.plays[0][1] == {'User-Agent': 'UA'}
+    assert 'inputstream' not in player.properties[0]
+
+
+def test_ffmpegdirect_catchup_plays_original_url_without_resolving():
+    resolver = RecordingResolver(results=['http://edge.example/tok1'])
     catchup = {'start': 1000, 'end': 4600, 'now': 5000}
     session, player, scheduler, clock, probe, logger, state, persist_learned, persist_catchup = \
-        _catchup_session(_catchup_xtream_snapshot(), catchup, resolver=resolver)
+        _catchup_session(_catchup_xtream_snapshot(), catchup, resolver=resolver,
+                         catchup_inputstream=True)
+
+    session.start()
+
+    assert resolver.calls == []
+    assert player.plays[0][0] != 'http://edge.example/tok1'
+    assert player.plays[0][0].startswith('http://')
+    assert player.properties[0]['inputstream'] == 'inputstream.ffmpegdirect'
+
+
+def test_native_catchup_plays_resolved_url():
+    resolver = RecordingResolver(results=['http://edge.example/tok1'])
+    catchup = {'start': 1000, 'end': 4600, 'now': 5000}
+    session, player, scheduler, clock, probe, logger, state, persist_learned, persist_catchup = \
+        _catchup_session(_catchup_xtream_snapshot(), catchup, resolver=resolver,
+                         catchup_inputstream=False)
 
     session.start()
 
     assert len(resolver.calls) == 1
-    assert resolver.calls[0][0] == player.plays[0][0]  # default resolver: unchanged
+    assert player.plays[0][0] == 'http://edge.example/tok1'
+    assert 'inputstream' not in player.properties[0]
+
+
+def test_ffmpegdirect_catchup_reconnect_plays_original_url():
+    resolver = RecordingResolver(results=['http://edge.example/tok1', 'http://edge.example/tok2'])
+    catchup = {'start': 1000, 'end': 100000, 'now': 5000}
+    session, player, scheduler, clock, probe, logger, state, persist_learned, persist_catchup = \
+        _catchup_session(_catchup_xtream_snapshot(), catchup, resolver=resolver)
+
+    session.start()
+    session.on_av_started()
+    clock.advance(30)
+    session.on_ended()  # drop past 5s -> reconnecting
+    scheduler.advance(0)
+
+    assert len(player.plays) == 2
+    assert resolver.calls == []
+    assert player.plays[-1][0] == player.plays[0][0]
+    assert 'edge.example' not in player.plays[-1][0]
+
+
+def test_native_catchup_reconnect_plays_resolved_url():
+    resolver = RecordingResolver(results=['http://edge.example/tok1', 'http://edge.example/tok2'])
+    catchup = {'start': 1000, 'end': 100000, 'now': 5000}
+    session, player, scheduler, clock, probe, logger, state, persist_learned, persist_catchup = \
+        _catchup_session(_catchup_xtream_snapshot(), catchup, resolver=resolver,
+                         catchup_inputstream=False)
+
+    session.start()
+    session.on_av_started()
+    clock.advance(30)
+    session.on_ended()  # drop past 5s -> reconnecting
+    scheduler.advance(0)
+
+    assert len(resolver.calls) == 2
+    assert player.plays[-1][0] == 'http://edge.example/tok2'
 
 
 def test_catchup_without_inputstream_plays_catchup_url_natively():

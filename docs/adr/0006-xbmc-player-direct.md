@@ -38,3 +38,13 @@ This supersedes the "Considered Options" rejection of `inputstream.ffmpegdirect`
 - Catch-up: ffmpegdirect's catchup mode whenever the addon is enabled, as before. Without it, the Catch-up URL plays natively from its start/offset, and seeking inside it is only what Kodi's player can do on that stream.
 
 Why: ffmpegdirect is the larger failure surface. On LibreELEC 12.2 it hung or crashed Kodi on a provider's live TS stream that Kodi's own player has no trouble with, and it is not packaged on every Kodi build (e.g. self-built Kodi 22). Live TV should work with Kodi alone; timeshift is opt-in.
+
+## Amended 2026-11-06: redirect pre-resolution is for native playback only (#81)
+
+Provider live URLs answer 302 with a per-request tokenised edge URL. Since ba15e73 (2026-09-17), each Attempt resolved that redirect itself with one no-follow request and passed the edge URL to the player. A cold channel opened by Kodi's own player needs this: Kodi otherwise makes three requests to open it, the edge refuses the third, and Attempt 1 always fails.
+
+That resolution now applies to native Attempts only. Live Attempts in ffmpegdirect's timeshift mode and Catch-up Attempts in its catchup mode get the original, unresolved URL. Headers apply as before.
+
+Why: the edge closes each HTTP connection after a short chunk and expects the client to request again. ffmpegdirect re-requests the URL it was given, and a one-time edge URL then returns nothing usable, so the stream froze after about 15-20 s (Player.Time stuck while the Timeshift buffer grew, the #79 stall). Given the original URL, every re-request goes through the redirect and gets a fresh edge. On the HTPC (ffmpegdirect 22.2.10) the original URL played continuously in both open modes, and the edge URL stalled in both.
+
+The session decides once per Attempt whether it plays through ffmpegdirect (`PlaybackSession.uses_inputstream`), and that one decision picks both the ListItem properties and whether to resolve. Retry and Reconnect Attempts follow the same rule. The #79 stall watchdog stays as a safety net.

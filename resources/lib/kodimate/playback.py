@@ -735,17 +735,27 @@ class PlaybackSession(object):
             # Not retryable, so fail the Attempt outright without playing.
             self._fail('catchup_unavailable')
             return
-        play_url = self.resolver(self._current_url, self._current_headers)
-        if play_url != self._current_url:
-            self.logger.debug(
-                'Playback redirect resolved for attempt {0}'.format(attempt_number)
-            )
-        if self.catchup is None:
-            mime_type, properties = _live_mime_and_properties(self._current_url, self.live_timeshift)
-        elif not self.catchup_inputstream:
+        # One decision drives both the properties and the URL, so they can't
+        # drift apart (issue #81).
+        if not self.uses_inputstream:
             mime_type, properties = _native_mime_and_properties(self._current_url)
+            # Kodi's own player: resolve the 302 ourselves so the player's
+            # request is the only one that fetches the stream (ba15e73).
+            play_url = self.resolver(self._current_url, self._current_headers)
+            if play_url != self._current_url:
+                self.logger.debug(
+                    'Playback redirect resolved for attempt {0}'.format(attempt_number)
+                )
         else:
-            mime_type, properties = self._catchup_mime_and_properties(self._form)
+            if self.catchup is None:
+                mime_type, properties = _live_mime_and_properties(self._current_url, True)
+            else:
+                mime_type, properties = self._catchup_mime_and_properties(self._form)
+            # ffmpegdirect re-requests the URL it was given each time the
+            # edge closes a chunk; a one-time edge URL then freezes the
+            # stream. The original URL redirects to a fresh edge every time
+            # (ADR 0006, amended 2026-11-06 for #81).
+            play_url = self._current_url
         self.player.play(play_url, self._current_headers, mime_type=mime_type, properties=properties)
         self._arm_start_timer()
         self.on_state(self.state, None)
