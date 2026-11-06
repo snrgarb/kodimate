@@ -3880,3 +3880,177 @@ def test_skin_header_labels_are_left_aligned_and_honour_the_hidden_flag():
             assert control.findtext('label') == '$INFO[Window.Property(guide_header%d)]' % i
             assert control.findtext('align', 'left') == 'left'
             assert 'String.IsEmpty(Window.Property(guide_header%d_hidden))' % i in control.findtext('visible')
+
+
+# -- Icon rail: Guide and Favourites destinations (issue #87) ----------------
+
+def _two_channels_one_favourite(conn):
+    pid = _provider(conn)
+    _channel(conn, pid, "a", "Alpha", 0)
+    _channel(conn, pid, "b", "Beta", 1)
+    channels.set_favourite(conn, pid, "b", True)
+    return pid
+
+
+def test_ok_on_favourites_rail_filters_to_favourites_and_focuses_channel_column(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        _two_channels_one_favourite(conn)
+        window = _window(conn)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))
+        assert window._zone == 'rail'
+        window.setFocusId(win_guide.RAIL_FAVOURITES_ID)
+
+        window.onClick(win_guide.RAIL_FAVOURITES_ID)
+
+        assert window._favourites is True
+        assert [row['name'] for row in window._channel_rows] == ['Beta']
+        assert window.getControl(CHANNEL_LIST_ID).getListItem(0).getLabel() == 'Beta'
+        assert window._zone == 'column'
+        assert window.getFocusId() == CHANNEL_LIST_ID
+        assert window.getProperty('guide_filter') == 'String 32039'
+        assert window.getProperty('rail_selected') == 'favourites'
+    finally:
+        conn.close()
+
+
+def test_left_back_to_rail_after_favourites_lands_on_favourites_item(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        _two_channels_one_favourite(conn)
+        window = _window(conn)
+        window.onClick(win_guide.RAIL_FAVOURITES_ID)
+
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))
+
+        assert window.getFocusId() == win_guide.RAIL_FAVOURITES_ID
+    finally:
+        conn.close()
+
+
+def test_ok_on_guide_rail_clears_favourites_filter_and_focuses_channel_column(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        _two_channels_one_favourite(conn)
+        window = _window(conn)
+        window.onClick(win_guide.RAIL_FAVOURITES_ID)
+
+        window.onClick(win_guide.RAIL_LIVETV_ID)
+
+        assert window._favourites is False
+        assert [row['name'] for row in window._channel_rows] == ['Alpha', 'Beta']
+        assert window.getFocusId() == CHANNEL_LIST_ID
+        assert window.getProperty('rail_selected') == 'livetv'
+    finally:
+        conn.close()
+
+
+def test_ok_on_guide_rail_keeps_a_group_filter(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _two_channels_one_favourite(conn)
+        window = _window(conn)
+        group_id = 7
+        window._group_id = group_id
+        window._provider_id = pid
+        applied = []
+        window._apply_filter = applied.append
+
+        window.onClick(win_guide.RAIL_LIVETV_ID)
+
+        assert applied == []
+        assert (window._group_id, window._provider_id) == (group_id, pid)
+        assert window.getFocusId() == CHANNEL_LIST_ID
+    finally:
+        conn.close()
+
+
+def test_favourites_from_catchup_browser_opens_guide_with_favourites_filter(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _two_channels_one_favourite(conn)
+        conn.execute("UPDATE channel SET catchup_days = 3 WHERE provider_id = ?", (pid,))
+        window = _window(conn)
+
+        class _BrowserPressingFavourites(win_guide.CatchupBrowserWindow):
+            def doModal(self):
+                self.onInit()
+                self.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))
+                self.setFocusId(win_guide.RAIL_FAVOURITES_ID)
+                self.onClick(win_guide.RAIL_FAVOURITES_ID)
+
+        window.catchup_cls = _BrowserPressingFavourites
+        window.onClick(win_guide.RAIL_CATCHUP_ID)
+
+        assert window._favourites is True
+        assert [row['name'] for row in window._channel_rows] == ['Beta']
+        assert window._zone == 'column'
+        assert window.getFocusId() == CHANNEL_LIST_ID
+        assert window.getProperty('rail_selected') == 'favourites'
+    finally:
+        conn.close()
+
+
+def test_returning_from_catchup_browser_without_favourites_keeps_filter(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        _two_channels_one_favourite(conn)
+        window = _window(conn)
+
+        class _BrowserPressingGuide(win_guide.CatchupBrowserWindow):
+            def doModal(self):
+                self.onInit()
+                self.onClick(win_guide.RAIL_LIVETV_ID)
+
+        window.catchup_cls = _BrowserPressingGuide
+        window.onClick(win_guide.RAIL_CATCHUP_ID)
+
+        assert window._favourites is False
+        assert [row['name'] for row in window._channel_rows] == ['Alpha', 'Beta']
+    finally:
+        conn.close()
+
+
+def _skin_controls_by_id(path):
+    tree = ET.parse(path)
+    return {c.get('id'): c for c in tree.getroot().iter('control') if c.get('id') is not None}
+
+
+_CATCHUP_SKIN_XML = os.path.join(
+    os.path.dirname(__file__), '..', 'resources', 'skins', 'Main', '1080i',
+    'script-kodimate-catchup-browser.xml',
+)
+
+
+@pytest.mark.parametrize('skin', [_SKIN_XML, _CATCHUP_SKIN_XML])
+def test_skin_rail_is_119_wide_with_four_items_in_order(skin):
+    controls = _skin_controls_by_id(skin)
+    order = ['601', '602', '604', '603']
+    for index, control_id in enumerate(order):
+        button = controls[control_id]
+        assert button.find('width').text == '119'
+        assert button.find('height').text == '124'
+        assert int(button.find('posy').text) == 71 + 138 * index
+        assert button.find('onup').text == order[index - 1]
+        assert button.find('ondown').text == order[(index + 1) % len(order)]
+        assert button.find('onleft').text == control_id
+        assert button.find('onright').text == control_id
+        assert button.find('texturefocus').get('colordiffuse') == 'ff126cb5'
+    with open(skin) as f:
+        xml_text = f.read()
+    assert 'ff131518' in xml_text  # the rail's own background
+    assert 'ff11588f' in xml_text  # selected destination fill
+    assert 'Window.Property(rail_selected),favourites' in xml_text
+    assert '$ADDON[script.kodimate 32146]' in xml_text  # "Guide"
+
+
+def test_rail_favourites_icon_and_guide_string_exist():
+    root = os.path.join(os.path.dirname(__file__), '..', 'resources')
+    icon = os.path.join(root, 'skins', 'Main', 'media', 'favourites.png')
+    with open(icon, 'rb') as f:
+        assert f.read(8) == b'\x89PNG\r\n\x1a\n'
+    with open(os.path.join(root, 'language', 'resource.language.en_gb', 'strings.po')) as f:
+        po = f.read()
+    assert 'msgctxt "#32146"\nmsgid "Guide"\nmsgstr ""' in po

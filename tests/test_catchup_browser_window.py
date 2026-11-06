@@ -7,7 +7,7 @@ import pytest
 from kodimate import db, guide
 from kodimate.windows.catchup_browser import (
     CatchupBrowserWindow, CHANNEL_LIST_ID, PROGRAMME_LIST_ID,
-    RAIL_LIVETV_ID, RAIL_CATCHUP_ID, RAIL_SETTINGS_ID,
+    RAIL_LIVETV_ID, RAIL_CATCHUP_ID, RAIL_SETTINGS_ID, RAIL_FAVOURITES_ID, DESTINATION_FAVOURITES,
 )
 import xbmcaddon
 import xbmcgui
@@ -821,5 +821,40 @@ def test_catchup_browser_modal_loop_ending_unregisters_it(tmp_path, monkeypatch)
         window._after_modal()
 
         assert ipc.open_window_ids() == []
+    finally:
+        conn.close()
+
+
+def test_ok_on_favourites_rail_closes_with_favourites_destination(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0, catchup_days=3)
+        window = _window(conn)
+        assert window.destination is None
+        closed = {}
+        window.close = lambda: closed.setdefault('done', True)
+
+        window.onClick(RAIL_FAVOURITES_ID)
+
+        assert closed.get('done') is True
+        assert window.destination == DESTINATION_FAVOURITES
+    finally:
+        conn.close()
+
+
+def test_right_from_favourites_rail_returns_to_channel_list_and_left_comes_back(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0, catchup_days=3)
+        window = _window(conn)
+        window.setFocusId(RAIL_FAVOURITES_ID)
+
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_RIGHT))
+        assert window.getFocusId() == CHANNEL_LIST_ID
+
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))
+        assert window.getFocusId() == RAIL_FAVOURITES_ID
     finally:
         conn.close()

@@ -16,7 +16,9 @@ from .. import catchup, channels, guide, ipc, l10n, osd, playback
 from .base import BaseWindow
 from .playback import PlaybackWindow
 from .programme_info import ProgrammeInfoDialog
-from .rail import RAIL_LIVETV_ID, RAIL_CATCHUP_ID, RAIL_SETTINGS_ID
+from .rail import (
+    RAIL_LIVETV_ID, RAIL_CATCHUP_ID, RAIL_SETTINGS_ID, RAIL_FAVOURITES_ID, RAIL_IDS, DESTINATION_FAVOURITES,
+)
 
 CHANNEL_LIST_ID = 200
 PROGRAMME_LIST_ID = 201
@@ -62,6 +64,9 @@ class CatchupBrowserWindow(BaseWindow):
         self._last_channel_position = 0
         self._right_entries = []
         self._rail_focus_id = RAIL_CATCHUP_ID
+        # Read by the Guide after this modal closes: DESTINATION_FAVOURITES
+        # when OK on the Favourites rail item closed it.
+        self.destination = None
 
         self._channel_rows = self._build_channel_rows()
         self._render_channels()
@@ -149,7 +154,7 @@ class CatchupBrowserWindow(BaseWindow):
 
     def _handle_right(self):
         focus_id = self.getFocusId()
-        if focus_id in (RAIL_LIVETV_ID, RAIL_CATCHUP_ID, RAIL_SETTINGS_ID):
+        if focus_id in RAIL_IDS:
             self._rail_focus_id = focus_id
             self.setFocusId(CHANNEL_LIST_ID)
 
@@ -208,6 +213,11 @@ class CatchupBrowserWindow(BaseWindow):
             self.close()
             return
         if control_id == RAIL_CATCHUP_ID:
+            return
+        if control_id == RAIL_FAVOURITES_ID:
+            # The Live TV view behind this modal applies the filter.
+            self.destination = DESTINATION_FAVOURITES
+            self.close()
             return
         if control_id == RAIL_SETTINGS_ID:
             self._open_settings()

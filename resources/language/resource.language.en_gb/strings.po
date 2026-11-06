@@ -595,3 +595,7 @@ msgstr ""
 msgctxt "#32145"
 msgid "Kodimate is already running"
 msgstr ""
+
+msgctxt "#32146"
+msgid "Guide"
+msgstr ""

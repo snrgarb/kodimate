@@ -9,21 +9,30 @@
     <backgroundcolor>ff101010</backgroundcolor>
     <controls>
         <control type="group">
+            <!-- Icon rail: x 0-119, own background, full height. -->
             <control type="image">
                 <posx>0</posx>
-                <posy>60</posy>
-                <width>150</width>
-                <height>110</height>
+                <posy>0</posy>
+                <width>119</width>
+                <height>1080</height>
                 <texture>white.png</texture>
-                <colordiffuse>ff2a4e75</colordiffuse>
+                <colordiffuse>ff131518</colordiffuse>
+            </control>
+            <control type="image">
+                <posx>0</posx>
+                <posy>71</posy>
+                <width>119</width>
+                <height>124</height>
+                <texture>white.png</texture>
+                <colordiffuse>ff11588f</colordiffuse>
                 <visible>String.IsEqual(Window.Property(rail_selected),livetv)</visible>
             </control>
             <control type="button" id="601">
                 <posx>0</posx>
-                <posy>60</posy>
-                <width>150</width>
-                <height>110</height>
-                <texturefocus colordiffuse="ff3a6ea5">white.png</texturefocus>
+                <posy>71</posy>
+                <width>119</width>
+                <height>124</height>
+                <texturefocus colordiffuse="ff126cb5">white.png</texturefocus>
                 <texturenofocus>-</texturenofocus>
                 <onleft>601</onleft>
                 <onright>601</onright>
@@ -31,20 +40,56 @@
                 <ondown>602</ondown>
             </control>
             <control type="image">
-                <posx>51</posx>
-                <posy>76</posy>
-                <width>48</width>
-                <height>48</height>
+                <posx>0</posx>
+                <posy>71</posy>
+                <width>119</width>
+                <height>2</height>
+                <texture>white.png</texture>
+                <colordiffuse>ffffffff</colordiffuse>
+                <visible>Control.HasFocus(601)</visible>
+            </control>
+            <control type="image">
+                <posx>0</posx>
+                <posy>193</posy>
+                <width>119</width>
+                <height>2</height>
+                <texture>white.png</texture>
+                <colordiffuse>ffffffff</colordiffuse>
+                <visible>Control.HasFocus(601)</visible>
+            </control>
+            <control type="image">
+                <posx>0</posx>
+                <posy>71</posy>
+                <width>2</width>
+                <height>124</height>
+                <texture>white.png</texture>
+                <colordiffuse>ffffffff</colordiffuse>
+                <visible>Control.HasFocus(601)</visible>
+            </control>
+            <control type="image">
+                <posx>117</posx>
+                <posy>71</posy>
+                <width>2</width>
+                <height>124</height>
+                <texture>white.png</texture>
+                <colordiffuse>ffffffff</colordiffuse>
+                <visible>Control.HasFocus(601)</visible>
+            </control>
+            <control type="image">
+                <posx>40</posx>
+                <posy>99</posy>
+                <width>40</width>
+                <height>40</height>
                 <texture>livetv.png</texture>
                 <aspectratio>keep</aspectratio>
                 <colordiffuse>ffcccccc</colordiffuse>
                 <visible>!Control.HasFocus(601)</visible>
             </control>
             <control type="image">
-                <posx>51</posx>
-                <posy>76</posy>
-                <width>48</width>
-                <height>48</height>
+                <posx>40</posx>
+                <posy>99</posy>
+                <width>40</width>
+                <height>40</height>
                 <texture>livetv.png</texture>
                 <aspectratio>keep</aspectratio>
                 <colordiffuse>ffffffff</colordiffuse>
@@ -52,10 +97,10 @@
             </control>
             <control type="label">
                 <posx>0</posx>
-                <posy>140</posy>
-                <width>150</width>
+                <posy>155</posy>
+                <width>119</width>
                 <height>28</height>
-                <label>$ADDON[script.kodimate 32119]</label>
+                <label>$ADDON[script.kodimate 32146]</label>
                 <align>center</align>
                 <aligny>center</aligny>
                 <font>font10</font>
@@ -64,43 +109,88 @@
             </control>
             <control type="label">
                 <posx>0</posx>
-                <posy>140</posy>
-                <width>150</width>
+                <posy>155</posy>
+                <width>119</width>
                 <height>28</height>
-                <label>$ADDON[script.kodimate 32119]</label>
+                <label>$ADDON[script.kodimate 32146]</label>
                 <align>center</align>
                 <aligny>center</aligny>
                 <font>font10</font>
                 <textcolor>ffffffff</textcolor>
                 <visible>Control.HasFocus(601)</visible>
             </control>
+            <control type="image">
+                <posx>0</posx>
+                <posy>209</posy>
+                <width>119</width>
+                <height>124</height>
+                <texture>white.png</texture>
+                <colordiffuse>ff11588f</colordiffuse>
+                <visible>String.IsEqual(Window.Property(rail_selected),catchup)</visible>
+            </control>
             <control type="button" id="602">
                 <posx>0</posx>
-                <posy>170</posy>
-                <width>150</width>
-                <height>110</height>
-                <texturefocus colordiffuse="ff3a6ea5">white.png</texturefocus>
+                <posy>209</posy>
+                <width>119</width>
+                <height>124</height>
+                <texturefocus colordiffuse="ff126cb5">white.png</texturefocus>
                 <texturenofocus>-</texturenofocus>
                 <onleft>602</onleft>
                 <onright>602</onright>
                 <onup>601</onup>
-                <ondown>603</ondown>
+                <ondown>604</ondown>
             </control>
             <control type="image">
-                <posx>51</posx>
-                <posy>186</posy>
-                <width>48</width>
-                <height>48</height>
+                <posx>0</posx>
+                <posy>209</posy>
+                <width>119</width>
+                <height>2</height>
+                <texture>white.png</texture>
+                <colordiffuse>ffffffff</colordiffuse>
+                <visible>Control.HasFocus(602)</visible>
+            </control>
+            <control type="image">
+                <posx>0</posx>
+                <posy>331</posy>
+                <width>119</width>
+                <height>2</height>
+                <texture>white.png</texture>
+                <colordiffuse>ffffffff</colordiffuse>
+                <visible>Control.HasFocus(602)</visible>
+            </control>
+            <control type="image">
+                <posx>0</posx>
+                <posy>209</posy>
+                <width>2</width>
+                <height>124</height>
+                <texture>white.png</texture>
+                <colordiffuse>ffffffff</colordiffuse>
+                <visible>Control.HasFocus(602)</visible>
+            </control>
+            <control type="image">
+                <posx>117</posx>
+                <posy>209</posy>
+                <width>2</width>
+                <height>124</height>
+                <texture>white.png</texture>
+                <colordiffuse>ffffffff</colordiffuse>
+                <visible>Control.HasFocus(602)</visible>
+            </control>
+            <control type="image">
+                <posx>40</posx>
+                <posy>237</posy>
+                <width>40</width>
+                <height>40</height>
                 <texture>catchup.png</texture>
                 <aspectratio>keep</aspectratio>
                 <colordiffuse>ffcccccc</colordiffuse>
                 <visible>!Control.HasFocus(602)</visible>
             </control>
             <control type="image">
-                <posx>51</posx>
-                <posy>186</posy>
-                <width>48</width>
-                <height>48</height>
+                <posx>40</posx>
+                <posy>237</posy>
+                <width>40</width>
+                <height>40</height>
                 <texture>catchup.png</texture>
                 <aspectratio>keep</aspectratio>
                 <colordiffuse>ffffffff</colordiffuse>
@@ -108,8 +198,8 @@
             </control>
             <control type="label">
                 <posx>0</posx>
-                <posy>250</posy>
-                <width>150</width>
+                <posy>293</posy>
+                <width>119</width>
                 <height>28</height>
                 <label>$ADDON[script.kodimate 32110]</label>
                 <align>center</align>
@@ -120,8 +210,8 @@
             </control>
             <control type="label">
                 <posx>0</posx>
-                <posy>250</posy>
-                <width>150</width>
+                <posy>293</posy>
+                <width>119</width>
                 <height>28</height>
                 <label>$ADDON[script.kodimate 32110]</label>
                 <align>center</align>
@@ -130,33 +220,179 @@
                 <textcolor>ffffffff</textcolor>
                 <visible>Control.HasFocus(602)</visible>
             </control>
+            <control type="image">
+                <posx>0</posx>
+                <posy>347</posy>
+                <width>119</width>
+                <height>124</height>
+                <texture>white.png</texture>
+                <colordiffuse>ff11588f</colordiffuse>
+                <visible>String.IsEqual(Window.Property(rail_selected),favourites)</visible>
+            </control>
+            <control type="button" id="604">
+                <posx>0</posx>
+                <posy>347</posy>
+                <width>119</width>
+                <height>124</height>
+                <texturefocus colordiffuse="ff126cb5">white.png</texturefocus>
+                <texturenofocus>-</texturenofocus>
+                <onleft>604</onleft>
+                <onright>604</onright>
+                <onup>602</onup>
+                <ondown>603</ondown>
+            </control>
+            <control type="image">
+                <posx>0</posx>
+                <posy>347</posy>
+                <width>119</width>
+                <height>2</height>
+                <texture>white.png</texture>
+                <colordiffuse>ffffffff</colordiffuse>
+                <visible>Control.HasFocus(604)</visible>
+            </control>
+            <control type="image">
+                <posx>0</posx>
+                <posy>469</posy>
+                <width>119</width>
+                <height>2</height>
+                <texture>white.png</texture>
+                <colordiffuse>ffffffff</colordiffuse>
+                <visible>Control.HasFocus(604)</visible>
+            </control>
+            <control type="image">
+                <posx>0</posx>
+                <posy>347</posy>
+                <width>2</width>
+                <height>124</height>
+                <texture>white.png</texture>
+                <colordiffuse>ffffffff</colordiffuse>
+                <visible>Control.HasFocus(604)</visible>
+            </control>
+            <control type="image">
+                <posx>117</posx>
+                <posy>347</posy>
+                <width>2</width>
+                <height>124</height>
+                <texture>white.png</texture>
+                <colordiffuse>ffffffff</colordiffuse>
+                <visible>Control.HasFocus(604)</visible>
+            </control>
+            <control type="image">
+                <posx>40</posx>
+                <posy>375</posy>
+                <width>40</width>
+                <height>40</height>
+                <texture>favourites.png</texture>
+                <aspectratio>keep</aspectratio>
+                <colordiffuse>ffcccccc</colordiffuse>
+                <visible>!Control.HasFocus(604)</visible>
+            </control>
+            <control type="image">
+                <posx>40</posx>
+                <posy>375</posy>
+                <width>40</width>
+                <height>40</height>
+                <texture>favourites.png</texture>
+                <aspectratio>keep</aspectratio>
+                <colordiffuse>ffffffff</colordiffuse>
+                <visible>Control.HasFocus(604)</visible>
+            </control>
+            <control type="label">
+                <posx>0</posx>
+                <posy>431</posy>
+                <width>119</width>
+                <height>28</height>
+                <label>$ADDON[script.kodimate 32039]</label>
+                <align>center</align>
+                <aligny>center</aligny>
+                <font>font10</font>
+                <textcolor>ffcccccc</textcolor>
+                <visible>!Control.HasFocus(604)</visible>
+            </control>
+            <control type="label">
+                <posx>0</posx>
+                <posy>431</posy>
+                <width>119</width>
+                <height>28</height>
+                <label>$ADDON[script.kodimate 32039]</label>
+                <align>center</align>
+                <aligny>center</aligny>
+                <font>font10</font>
+                <textcolor>ffffffff</textcolor>
+                <visible>Control.HasFocus(604)</visible>
+            </control>
+            <control type="image">
+                <posx>0</posx>
+                <posy>485</posy>
+                <width>119</width>
+                <height>124</height>
+                <texture>white.png</texture>
+                <colordiffuse>ff11588f</colordiffuse>
+                <visible>String.IsEqual(Window.Property(rail_selected),settings)</visible>
+            </control>
             <control type="button" id="603">
                 <posx>0</posx>
-                <posy>280</posy>
-                <width>150</width>
-                <height>110</height>
-                <texturefocus colordiffuse="ff3a6ea5">white.png</texturefocus>
+                <posy>485</posy>
+                <width>119</width>
+                <height>124</height>
+                <texturefocus colordiffuse="ff126cb5">white.png</texturefocus>
                 <texturenofocus>-</texturenofocus>
                 <onleft>603</onleft>
                 <onright>603</onright>
-                <onup>602</onup>
+                <onup>604</onup>
                 <ondown>601</ondown>
             </control>
             <control type="image">
-                <posx>51</posx>
-                <posy>296</posy>
-                <width>48</width>
-                <height>48</height>
+                <posx>0</posx>
+                <posy>485</posy>
+                <width>119</width>
+                <height>2</height>
+                <texture>white.png</texture>
+                <colordiffuse>ffffffff</colordiffuse>
+                <visible>Control.HasFocus(603)</visible>
+            </control>
+            <control type="image">
+                <posx>0</posx>
+                <posy>607</posy>
+                <width>119</width>
+                <height>2</height>
+                <texture>white.png</texture>
+                <colordiffuse>ffffffff</colordiffuse>
+                <visible>Control.HasFocus(603)</visible>
+            </control>
+            <control type="image">
+                <posx>0</posx>
+                <posy>485</posy>
+                <width>2</width>
+                <height>124</height>
+                <texture>white.png</texture>
+                <colordiffuse>ffffffff</colordiffuse>
+                <visible>Control.HasFocus(603)</visible>
+            </control>
+            <control type="image">
+                <posx>117</posx>
+                <posy>485</posy>
+                <width>2</width>
+                <height>124</height>
+                <texture>white.png</texture>
+                <colordiffuse>ffffffff</colordiffuse>
+                <visible>Control.HasFocus(603)</visible>
+            </control>
+            <control type="image">
+                <posx>40</posx>
+                <posy>513</posy>
+                <width>40</width>
+                <height>40</height>
                 <texture>settings.png</texture>
                 <aspectratio>keep</aspectratio>
                 <colordiffuse>ffcccccc</colordiffuse>
                 <visible>!Control.HasFocus(603)</visible>
             </control>
             <control type="image">
-                <posx>51</posx>
-                <posy>296</posy>
-                <width>48</width>
-                <height>48</height>
+                <posx>40</posx>
+                <posy>513</posy>
+                <width>40</width>
+                <height>40</height>
                 <texture>settings.png</texture>
                 <aspectratio>keep</aspectratio>
                 <colordiffuse>ffffffff</colordiffuse>
@@ -164,8 +400,8 @@
             </control>
             <control type="label">
                 <posx>0</posx>
-                <posy>360</posy>
-                <width>150</width>
+                <posy>569</posy>
+                <width>119</width>
                 <height>28</height>
                 <label>$ADDON[script.kodimate 32116]</label>
                 <align>center</align>
@@ -176,8 +412,8 @@
             </control>
             <control type="label">
                 <posx>0</posx>
-                <posy>360</posy>
-                <width>150</width>
+                <posy>569</posy>
+                <width>119</width>
                 <height>28</height>
                 <label>$ADDON[script.kodimate 32116]</label>
                 <align>center</align>

@@ -18,7 +18,9 @@ from .base import BaseWindow
 from .catchup_browser import CatchupBrowserWindow
 from .playback import PlaybackWindow
 from .programme_info import ProgrammeInfoDialog
-from .rail import RAIL_LIVETV_ID, RAIL_CATCHUP_ID, RAIL_SETTINGS_ID  # noqa: F401 (re-exported)
+from .rail import (  # noqa: F401 (re-exported)
+    RAIL_LIVETV_ID, RAIL_CATCHUP_ID, RAIL_SETTINGS_ID, RAIL_FAVOURITES_ID, DESTINATION_FAVOURITES,
+)
 
 CHANNEL_LIST_ID = 500
 PANEL_LIST_ID = 520
@@ -210,7 +212,6 @@ class GuideWindow(BaseWindow):
         # above every cell, including the cursor cell.
         self._create_now_line()
         self._relayout()
-        self.setProperty('rail_selected', 'livetv')
         self._apply_zone()
         self._watcher = ipc.GenerationWatcher(self._on_generation_change)
         if self.scheduler is None:
@@ -427,10 +428,24 @@ class GuideWindow(BaseWindow):
     def _open_catchup(self):
         self._enter_modal()
         try:
-            self.catchup_cls.open(conn=self.conn)
+            browser = self.catchup_cls.open(conn=self.conn)
         finally:
             self._exit_modal()
+        if getattr(browser, 'destination', None) == DESTINATION_FAVOURITES:
+            self._show_from_rail(RAIL_FAVOURITES_ID, favourites=True)
+            return
         self._apply_zone()
+
+    def _show_from_rail(self, rail_id, favourites):
+        """Rail OK on Guide or Favourites: focus moves to the Channel
+        column; Favourites applies the Favourites filter, and Guide clears
+        it (any other filter is kept)."""
+        self._rail_focus_id = rail_id
+        self._zone = 'column'
+        if favourites == self._favourites:
+            self._apply_zone()
+            return
+        self._apply_filter({'provider_id': None, 'group_id': None, 'favourites': favourites})
 
     def _open_settings(self):
         self._enter_modal()
@@ -443,6 +458,9 @@ class GuideWindow(BaseWindow):
         self._apply_zone()
 
     def onClick(self, control_id):
+        if control_id in (RAIL_LIVETV_ID, RAIL_FAVOURITES_ID):
+            self._show_from_rail(control_id, favourites=control_id == RAIL_FAVOURITES_ID)
+            return
         if control_id == RAIL_CATCHUP_ID:
             self._rail_focus_id = control_id
             self._open_catchup()
@@ -630,6 +648,7 @@ class GuideWindow(BaseWindow):
             provider_id=self._provider_id, providers=provider_rows,
         )
         self.setProperty('guide_filter', label)
+        self.setProperty('rail_selected', 'favourites' if self._favourites else 'livetv')
 
     def _selected_panel_row(self):
         position = self.getControl(PANEL_LIST_ID).getSelectedPosition()
