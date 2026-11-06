@@ -188,6 +188,10 @@ def test_override_row_purged_with_stale_channel(tmp_path):
         "INSERT INTO channel_override (provider_id, channel_key, hidden) VALUES "
         "(1, 'example.com/four', 1)"
     )
+    conn.execute(
+        "INSERT INTO channel_history (provider_id, channel_key, last_played_at) VALUES "
+        "(1, 'example.com/four', '2024-01-01T12:00:00Z')"
+    )
     ingest.refresh_m3u_provider(conn, 1, _read_fixture('one_channel.m3u'), '2024-01-02T00:00:00Z')
     # 7 days after going stale on 2024-01-02: purge should happen once "now" reaches 2024-01-09.
     ingest.refresh_m3u_provider(conn, 1, _read_fixture('one_channel.m3u'), '2024-01-09T00:00:01Z')
@@ -196,6 +200,9 @@ def test_override_row_purged_with_stale_channel(tmp_path):
         "SELECT * FROM channel_override WHERE provider_id = 1 AND channel_key = 'example.com/four'"
     ).fetchone()
     assert override is None
+    assert conn.execute(
+        "SELECT COUNT(*) FROM channel_history WHERE channel_key = 'example.com/four'"
+    ).fetchone()[0] == 0
 
 
 def test_epg_source_upserted_from_header(tmp_path):

@@ -32,6 +32,10 @@ Same columns as `programme`. Created per EPG refresh, dropped by the swap and at
 
 `provider_id`, `channel_key`, `number` (nullable), `hidden` (bool), `favourite` (bool), `favourite_order` (nullable); PK(`provider_id`, `channel_key`). Deliberately not FK'd to `channel.id`, so Overrides survive the `channel` rows being rebuilt on Refresh.
 
+### channel_history
+
+`provider_id`, `channel_key`, `last_played_at` (UTC ISO `YYYY-MM-DDTHH:MM:SSZ`); PK(`provider_id`, `channel_key`). Recent (schema v6): written by the script when a Playback Session enters Playing (a Catch-up session writes its Channel's row), as a replace so the row's rowid also orders plays within one second, and trimmed to the newest 50 rows in the same transaction. Keyed like `channel_override` (no FK to `channel.id`), so it survives Refresh; purged with the Channel (7 days Stale) and with a Deleted Provider. Read newest first (`last_played_at DESC, rowid DESC`) by the plugin's Recent widget, which treats a missing table (database not yet migrated) as empty.
+
 ### programme
 
 `epg_source_id` (FK), `xmltv_channel_id`, `start`, `end`, `title`, `subtitle`, `description`, `icon_url`, `category`, `catchup_id` (nullable); PK(`epg_source_id`, `xmltv_channel_id`, `start`); index on (`xmltv_channel_id`, `end`).
@@ -60,7 +64,7 @@ A Programme is playable when its Channel's Effective Catch-up Window is > 0, `pr
 
 - `channel` rows for a Provider are rebuilt inside one transaction.
 - `stale_since` is set on a Channel absent from the Refresh, and cleared when the Channel is seen again.
-- A Channel is purged once `stale_since` is older than 7 days.
+- A Channel is purged once `stale_since` is older than 7 days, with its `channel_override` and `channel_history` rows.
 - `programme` rows for an `epg_source` are replaced inside one transaction.
 - `programme` rows older than 7 days are deleted.
 - Rebuild is performed only by the service.
@@ -68,7 +72,7 @@ A Programme is playable when its Channel's Effective Catch-up Window is > 0, `pr
 - A Channel's `epg_channel_id` is matched, on every Refresh, against its Provider's `epg_channel` rows: by exact `tvg-id`/`epg_channel_id` (after stripping a trailing `(srcNN)`-style suffix), else by Normalised Name, else left unmatched (`NULL`).
 - Providers are refreshed sequentially.
 - A Refresh commits nothing if the Provider's `config_version` changed since it started.
-- `provider` rows with `deleted_at` set are cascaded (epg_source, channel_group, channel, programme, channel_override) by the service, which then bumps the Generation; leftovers are also purged at service startup.
+- `provider` rows with `deleted_at` set are cascaded (epg_source, channel_group, channel, programme, channel_override, channel_history) by the service, which then bumps the Generation; leftovers are also purged at service startup.
 - Rebuild is skipped for Providers with `enabled = 0`.
 
 ## Connections

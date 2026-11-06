@@ -126,8 +126,8 @@ def root_items(label):
 
 
 def _widget_tiles(name, conn, now, strings, tz):
-    """Tiles for widget `name`: kodimate.widgets.<name>(), or none while
-    that widget has no builder yet (Recent before W5, issue #94)."""
+    """Tiles for widget `name`: kodimate.widgets.<name>(), or none without
+    a database or a builder."""
     builder = getattr(widgets, name, None)
     if conn is None or builder is None:
         return []

@@ -16,7 +16,7 @@ import xbmc
 import xbmcaddon
 import xbmcgui
 
-from .. import autoplay, catchup, channels, guide, ipc, l10n, log, osd, playback, seek, urls
+from .. import autoplay, catchup, channels, guide, history, ipc, l10n, log, osd, playback, seek, urls
 from .. import player as player_module
 from .. import providers
 from . import programme_info
@@ -396,6 +396,21 @@ class PlaybackWindow(BaseWindow):
     def _persist_catchup_form(self, provider_id, form):
         providers.set_catchup_url_form(self.conn, provider_id, form)
 
+    def _record_recent(self):
+        """The session reached Playing: its Channel goes to the top of Recent
+        (a Catch-up session counts against its Channel). Like the learned
+        Live Form, a small script-side write from the player callback; a
+        failure is logged and never disturbs playback."""
+        if self.conn is None or self.snapshot is None:
+            return
+        try:
+            history.record_played(
+                self.conn, self.snapshot['provider_id'], self.snapshot['channel_key'],
+                guide.format_iso(self.now_fn()),
+            )
+        except Exception as exc:
+            log.log('Recent: could not record the Channel: {0}'.format(exc), xbmc.LOGWARNING)
+
     @staticmethod
     def _notify(heading, message):
         xbmcgui.Dialog().notification(heading, message)
@@ -757,6 +772,8 @@ class PlaybackWindow(BaseWindow):
             # session lock (the UI thread takes them the other way round).
             self._schedule(0, self.close)
             return
+        if state == 'playing':
+            self._record_recent()
         self.setProperty('state', state)
         self.setProperty('reason', reason or '')
         if state == 'connecting':

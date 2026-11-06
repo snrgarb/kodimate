@@ -9,7 +9,7 @@ import os
 import sqlite3
 import time
 
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 
 _MAX_RETRIES = 3
 _RETRY_SLEEP_SECONDS = 0.1
@@ -116,6 +116,14 @@ _SCHEMA_STATEMENTS = [
         category TEXT,
         catchup_id TEXT,
         PRIMARY KEY (epg_source_id, xmltv_channel_id, start)
+    )""",
+    # Recent (CONTEXT.md): one row per Channel, keyed like channel_override
+    # so it survives Refresh; capped by kodimate.history. Added in v6.
+    """CREATE TABLE IF NOT EXISTS channel_history (
+        provider_id INTEGER NOT NULL,
+        channel_key TEXT NOT NULL,
+        last_played_at TEXT NOT NULL,
+        PRIMARY KEY (provider_id, channel_key)
     )""",
     "CREATE INDEX IF NOT EXISTS idx_programme_channel_end ON programme (xmltv_channel_id, end)",
     "CREATE INDEX IF NOT EXISTS idx_channel_provider_stale ON channel (provider_id, stale_since)",

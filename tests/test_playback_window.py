@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from kodimate import autoplay, channels, db, ipc, playback
+from kodimate import autoplay, channels, db, history, ipc, playback
 from kodimate.windows.playback import (
     PlaybackWindow, GROUPS_LIST_ID, CHANNELS_LIST_ID, PROGRESS_FILL_ID,
     PROGRAMME_ROW_ID, SEEK_ROW_ID, BTN_REWIND_ID, BTN_PLAYPAUSE_ID,
@@ -1249,6 +1249,65 @@ def test_catchup_session_does_not_overwrite_last_channel(tmp_path):
     window.onInit()
 
     assert autoplay.resolve_autoplay_channel(conn) == (provider_id, 'b')
+
+
+# -- Recent (issue #94) ---------------------------------------------------
+
+def test_entering_playing_records_the_channel_in_recent(tmp_path):
+    conn = _conn(tmp_path)
+    provider_id, snapshot = _setup_channel(conn, channel_key='a')
+    window = _window(conn, snapshot, now_fn=lambda: datetime(2026, 11, 6, 10, 15, 30))
+    window.onInit()
+    assert history.recent_keys(conn) == []  # Connecting is not watching yet
+
+    window.session.on_av_started()
+
+    assert conn.execute(
+        "SELECT provider_id, channel_key, last_played_at FROM channel_history"
+    ).fetchall() == [(provider_id, 'a', '2026-11-06T10:15:30Z')]
+
+
+def test_a_failed_session_is_not_recorded_in_recent(tmp_path):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot, probe_results=[401])
+    window.onInit()
+
+    window.session.on_error()
+
+    assert window.getProperty('state') == 'failed'
+    assert history.recent_keys(conn) == []
+
+
+def test_a_catchup_session_counts_against_its_channel_in_recent(tmp_path):
+    conn = _conn(tmp_path)
+    provider_id, snapshot = _setup_channel(conn, channel_key='a', name='Alpha')
+    _channel(conn, provider_id, 'b', name='Bravo', position=1)
+    history.record_played(conn, provider_id, 'b', '2026-01-01T00:00:00Z')
+    snapshot['catchup_mode'] = 'shift'
+    catchup = {'start': 0, 'end': 3600, 'now': 3600, 'title': 'Old Show',
+               'start_dt': datetime(2026, 1, 1, 10, 0), 'end_dt': datetime(2026, 1, 1, 11, 0),
+               'catchup_id': None}
+    window = _window(conn, snapshot, catchup=catchup)
+    window.onInit()
+
+    window.session.on_av_started()
+
+    assert history.recent_keys(conn) == [(provider_id, 'a'), (provider_id, 'b')]
+
+
+def test_a_recent_write_failure_does_not_disturb_playback(tmp_path, monkeypatch):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+
+    def boom(*args):
+        raise RuntimeError('disk full')
+    monkeypatch.setattr(history, 'record_played', boom)
+    window.session.on_av_started()
+
+    assert window.getProperty('state') == 'playing'
 
 
 # -- stream info -------------------------------------------------------
