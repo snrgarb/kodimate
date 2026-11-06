@@ -57,16 +57,20 @@ _Avoid_: Category
 The number shown and used for zapping a Channel. Comes from the Provider (tvg-chno / Xtream num) if present, otherwise from Provider order; the user may override it, and Providers may have number offsets applied. Numbers are labels, not keys: duplicates are allowed. Number-entry Zapping selects the first Channel in list order (Provider order, then Channel order within Provider).
 
 **Live TV view**:
-The screen the addon opens into after startup autoplay: an Icon rail, a permanent Groups panel beside it, the Guide, and a Programme detail strip above it. Replaces the former separate channel list and home menu.
+The screen the addon opens into after startup autoplay: an Icon rail, a permanent Channel panel beside it, the Guide, and a Programme detail strip above it. Back from the Guide opens the Groups list; Back on the Channel panel's channel rows closes the view. Replaces the former separate channel list and home menu.
 _Avoid_: channel list, home screen, main menu
 
 **Icon rail**:
 The always-visible strip of destinations (Guide, Catch-up, Favourites, Settings) at the edge of the Live TV view and the Catch-up browser. Guide shows the Live TV view; Favourites shows it with the Favourites filter, focus in the Channel column. Highlights the current destination (a focused item looks different from the selected one) and never steals focus when the view opens. 119 px wide on its own background, icons with labels beneath, never hidden or slid.
 _Avoid_: sidebar, home menu
 
-**Groups panel**:
-The permanent full-height panel between the Icon rail and the Guide: a static "Groups" header with the filter glyph (never focusable), rows for All groups, Favourites, and each enabled Provider's Groups under collapsible Provider headers; OK on a row applies that filter to the Guide (Channel column, grid, Programme detail strip) at once and keeps focus in the panel; Right on a row applies it and moves into the Channel column; OK on a Provider header toggles collapse; Right on a Provider header moves into the Channel column without changing the filter; the active filter's row carries the blue accent; focused row filled blue; Back closes the Live TV view.
-_Avoid_: Channel panel, Groups picker, Groups drawer, channels mode
+**Channel panel**:
+The permanent full-height panel between the Icon rail and the Guide (issue #88): a focusable header reading the active filter's name (All channels, Favourites, or a Group) with the filter glyph, and rows listing that filter's Channels (number, logo tile or initials, name), the focused row filled blue and the playing row marked by the blue accent. OK on the header opens the Groups list in place of the rows. Right on a channel row selects that Channel in the Channel column; OK selects it there and watches it. Left from the Channel column reaches the panel on the same Channel. Back on the channel rows closes the Live TV view.
+_Avoid_: Groups panel, channel list
+
+**Groups list**:
+The list of filters shown in the Channel panel's rect in place of the channel rows: All channels, Favourites, and each enabled Provider's Groups under collapsible Provider headers, the active filter's row carrying the blue accent. Opened by OK on the panel header or by Back from the Channel column or the grid, with focus in it on the active filter's row. OK or Right on a filter row applies that filter to the Guide (Channel column, grid, Programme detail strip, panel header and rows) and returns to the channel rows; OK on a Provider header toggles its collapse; Right on a Provider header, or Back, returns to the channel rows without changing the filter.
+_Avoid_: Groups picker, Groups drawer, Groups panel
 
 **Guide**:
 The EPG grid inside the Live TV view, showing Channels down the side against a scrolling timeline of Programmes.
@@ -81,7 +85,7 @@ The strip across the top of the Live TV view showing the focused Channel's logo 
 _Avoid_: Now strip
 
 **Remote-hint bar**:
-The bar along the bottom of the Live TV view listing what OK, Back, Left/Right, Info and long-press do in the current focus zone; shown only while browsing, hidden while Playback is up. Reads "OK Select" and "→ Channels" in the Groups panel; the Channel column's second hint reads "← Groups".
+The bar along the bottom of the Live TV view listing what OK, Back, Left/Right, Info and long-press do in the current focus zone; shown only while browsing, hidden while Playback is up. In the Channel column and the grid it reads OK Watch · Back Groups · ← → Time · Info Details · Long press Favourite; on the Channel panel's channel rows OK Watch · → Guide · Back Close; on the panel header OK Groups · Back Close; in the Groups list OK Select · Back Channels; on the Icon rail OK Open.
 
 **Programme**:
 One scheduled broadcast on a Channel, keyed by its EPG Source channel id and start time, with title, subtitle, description, start, end, icon, category, and catch-up id, sourced from XMLTV or Xtream EPG.
