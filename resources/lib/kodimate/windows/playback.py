@@ -331,9 +331,30 @@ class PlaybackWindow(xbmcgui.WindowXML):
             catchup=self.catchup, persist_catchup_form=self.persist_catchup_form,
             live_timeshift=ffmpegdirect and self._addon_setting_bool('live_timeshift'),
             catchup_inputstream=ffmpegdirect,
+            position=self._stall_position, paused=self._stall_paused,
         )
         self.player.attach(self)
         self.session.start()
+
+    def _stall_position(self):
+        """The session's stall watchdog reading (issue #79): Player.Time in
+        seconds, or None when Kodi can't say."""
+        try:
+            return self.player.getTime()
+        except Exception:
+            return None
+
+    def _stall_paused(self):
+        """Paused by the user (never a stall): our own pause, or Kodi's
+        Player.Paused when it is not merely caching (a stalled stream sits
+        in Player.Caching)."""
+        if self._paused:
+            return True
+        try:
+            return (bool(xbmc.getCondVisibility('Player.Paused'))
+                    and not xbmc.getCondVisibility('Player.Caching'))
+        except Exception:
+            return False
 
     # -- player callbacks (issue #30): the window is attached to the
     # player (not the session directly) so it can intercept a Catch-up

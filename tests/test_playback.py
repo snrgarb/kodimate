@@ -10,6 +10,9 @@ class FakePlayer(object):
         self.mime_types = []
         self.properties = []
         self.stop_calls = 0
+        # What isPlaying() reports; the stall tests flip it to model Kodi
+        # still tearing the old stream down after stop().
+        self.playing = False
 
     def play(self, url, headers, mime_type=None, properties=None):
         self.plays.append((url, headers))
@@ -18,6 +21,9 @@ class FakePlayer(object):
 
     def stop(self):
         self.stop_calls += 1
+
+    def isPlaying(self):
+        return self.playing
 
 
 class FakeScheduler(object):
@@ -560,6 +566,12 @@ def test_30s_no_av_timer_is_a_start_failure():
 
     clock.advance(30)
     scheduler.advance(30)
+    # The timed-out stream is stopped; its stop callback confirms it is gone,
+    # and Attempt 2 opens only after the settle (issues #79, #80).
+    assert player.stop_calls == 1
+    assert len(player.plays) == 1
+    session.on_stopped()
+    _run(scheduler, clock, playback.STOP_POLL_SECONDS + playback.STOP_SETTLE_SECONDS)
 
     assert len(player.plays) == 2
     assert state.calls[-1] == ('connecting', None)
@@ -1157,3 +1169,322 @@ def test_catchup_without_inputstream_plays_catchup_url_natively():
 
     assert '/timeshift/' in player.plays[0][0]
     assert player.properties[0] == {}
+
+
+# -- stall detection (issue #79) ----------------------------------------------
+
+class FakeProgress(object):
+    """The player's position (Player.Time) and pause state as the stall
+    watchdog reads them."""
+
+    def __init__(self):
+        self.position = 0.0
+        self.paused = False
+
+    def read_position(self):
+        return self.position
+
+    def read_paused(self):
+        return self.paused
+
+
+def _run(scheduler, clock, seconds, progress=None, rate=0.0):
+    """Advance clock and scheduler together, one second at a time; `rate`
+    is how far the player position moves per second (0 = frozen). Timers
+    scheduled at 0s fire straight away, as threading.Timer(0) would."""
+    for _ in range(int(seconds)):
+        clock.advance(1)
+        if progress is not None and progress.position is not None:
+            progress.position += rate
+        scheduler.advance(1)
+        scheduler.advance(0)
+
+
+def _live_session(**session_kwargs):
+    progress = FakeProgress()
+    session_kwargs.setdefault('live_timeshift', True)
+    parts = _session(
+        _m3u_snapshot(stream_url='http://host/live/u/p/42.ts'),
+        position=progress.read_position, paused=progress.read_paused, **session_kwargs
+    )
+    return parts + (progress,)
+
+
+def _playing_live_session(**kwargs):
+    parts = _live_session(**kwargs)
+    session, player = parts[0], parts[1]
+    session.start()
+    player.playing = True
+    session.on_av_started()
+    return parts
+
+
+def _past_stall(scheduler, clock, progress):
+    _run(scheduler, clock, playback.STALL_TIMEOUT_SECONDS + 2 * playback.STALL_POLL_SECONDS, progress)
+
+
+def test_stall_while_playing_is_a_drop_and_reconnects_once_the_stream_is_stopped():
+    session, player, scheduler, clock, probe, logger, state, persist, progress = _playing_live_session()
+
+    _past_stall(scheduler, clock, progress)
+
+    assert state.calls[-1] == ('reconnecting', None)
+    assert player.stop_calls == 1
+    assert len(player.plays) == 1  # no new stream while the stalled one may still be up
+    assert probe.calls == []
+    assert any('stalled' in line for line in logger.info_lines)
+
+    # Kodi tears the stalled stream down and reports it.
+    player.playing = False
+    session.on_stopped()
+    assert session.state == 'reconnecting'  # consumed: not a failed Attempt
+    _run(scheduler, clock, playback.STOP_POLL_SECONDS + playback.STOP_SETTLE_SECONDS - 1)
+    assert len(player.plays) == 1  # still settling
+
+    _run(scheduler, clock, 1)
+
+    assert len(player.plays) == 2
+    assert player.plays[1][0] == player.plays[0][0]
+    assert player.properties[1]['inputstream.ffmpegdirect.stream_mode'] == 'timeshift'
+
+    session.on_av_started()
+    assert state.calls[-1] == ('playing', None)
+
+
+def test_stall_recovery_waits_while_the_player_still_reports_playing():
+    session, player, scheduler, clock, probe, logger, state, persist, progress = _playing_live_session()
+    _past_stall(scheduler, clock, progress)
+    session.on_stopped()  # callback arrived, but Kodi still says it is playing
+
+    _run(scheduler, clock, 10)
+    assert len(player.plays) == 1
+
+    player.playing = False
+    _run(scheduler, clock, playback.STOP_POLL_SECONDS + playback.STOP_SETTLE_SECONDS)
+
+    assert len(player.plays) == 2
+
+
+def test_stall_recovery_proceeds_without_a_stop_callback_once_the_player_is_idle():
+    session, player, scheduler, clock, probe, logger, state, persist, progress = _playing_live_session()
+    _past_stall(scheduler, clock, progress)
+    player.playing = False
+
+    _run(scheduler, clock, playback.STOP_CALLBACK_WAIT_SECONDS - 1)
+    assert len(player.plays) == 1
+
+    _run(scheduler, clock, playback.STOP_POLL_SECONDS + playback.STOP_SETTLE_SECONDS + 1)
+
+    assert len(player.plays) == 2
+
+
+def test_stall_recovery_fails_rather_than_open_over_a_stream_that_never_stops():
+    session, player, scheduler, clock, probe, logger, state, persist, progress = _playing_live_session()
+    _past_stall(scheduler, clock, progress)
+
+    _run(scheduler, clock, playback.STOP_WAIT_LIMIT_SECONDS + playback.STOP_POLL_SECONDS)
+
+    assert state.calls[-1] == ('failed', 'unavailable')
+    assert len(player.plays) == 1
+
+
+def test_user_pause_is_never_a_stall():
+    session, player, scheduler, clock, probe, logger, state, persist, progress = _playing_live_session()
+    progress.paused = True
+
+    _run(scheduler, clock, 10 * playback.STALL_TIMEOUT_SECONDS, progress)
+
+    assert session.state == 'playing'
+    assert player.stop_calls == 0
+
+
+def test_resume_after_pause_gets_a_full_stall_timeout():
+    session, player, scheduler, clock, probe, logger, state, persist, progress = _playing_live_session()
+    progress.paused = True
+    _run(scheduler, clock, 5 * playback.STALL_TIMEOUT_SECONDS, progress)
+    progress.paused = False
+
+    _run(scheduler, clock, playback.STALL_TIMEOUT_SECONDS - 1, progress)
+    assert session.state == 'playing'
+
+    _run(scheduler, clock, 2 * playback.STALL_POLL_SECONDS + 1, progress)
+    assert session.state == 'reconnecting'
+
+
+def test_progress_resets_the_stall_timer():
+    session, player, scheduler, clock, probe, logger, state, persist, progress = _playing_live_session()
+
+    # Steady playback for a long time.
+    _run(scheduler, clock, 10 * playback.STALL_TIMEOUT_SECONDS, progress, rate=1.0)
+    assert session.state == 'playing'
+
+    # Frozen for most of the timeout, a few seconds of progress, frozen again.
+    _run(scheduler, clock, playback.STALL_TIMEOUT_SECONDS - 4, progress)
+    _run(scheduler, clock, 4, progress, rate=1.0)
+    _run(scheduler, clock, playback.STALL_TIMEOUT_SECONDS - 4, progress)
+
+    assert session.state == 'playing'
+    assert player.stop_calls == 0
+
+
+def test_behind_live_seek_back_in_the_timeshift_buffer_counts_as_progress():
+    session, player, scheduler, clock, probe, logger, state, persist, progress = _playing_live_session()
+    progress.position = 600.0
+    _run(scheduler, clock, playback.STALL_TIMEOUT_SECONDS - 4, progress, rate=1.0)
+
+    # The user seeks back five minutes; playback carries on Behind live.
+    progress.position -= 300.0
+    _run(scheduler, clock, 3 * playback.STALL_TIMEOUT_SECONDS, progress, rate=1.0)
+
+    assert session.state == 'playing'
+
+
+def test_unreadable_position_is_not_a_stall():
+    session, player, scheduler, clock, probe, logger, state, persist, progress = _playing_live_session()
+    progress.position = None
+
+    _run(scheduler, clock, 5 * playback.STALL_TIMEOUT_SECONDS)
+
+    assert session.state == 'playing'
+
+
+def test_no_stall_watchdog_while_connecting():
+    session, player, scheduler, clock, probe, logger, state, persist, progress = _live_session()
+    session.start()
+
+    # Opening with a frozen position: only the start timeout governs this.
+    _run(scheduler, clock, playback.START_TIMEOUT_SECONDS - 1, progress)
+
+    assert session.state == 'connecting'
+    assert player.stop_calls == 0
+
+
+def test_no_stall_watchdog_after_abort():
+    session, player, scheduler, clock, probe, logger, state, persist, progress = _playing_live_session()
+    _run(scheduler, clock, 5, progress)
+    session.abort()
+    calls_before = list(state.calls)
+
+    _run(scheduler, clock, 5 * playback.STALL_TIMEOUT_SECONDS, progress)
+
+    assert state.calls == calls_before
+    assert player.stop_calls == 1
+    assert len(player.plays) == 1
+
+
+def test_no_stall_watchdog_for_catchup_sessions():
+    progress = FakeProgress()
+    catchup = {'start': 1000, 'end': 4600, 'now': 5000}
+    session, player, scheduler, clock, probe, logger, state, persist_learned, persist_catchup = \
+        _catchup_session(_catchup_xtream_snapshot(), catchup,
+                         position=progress.read_position, paused=progress.read_paused)
+    session.start()
+    session.on_av_started()
+
+    _run(scheduler, clock, 5 * playback.STALL_TIMEOUT_SECONDS, progress)
+
+    assert session.state == 'playing'
+
+
+def test_no_stall_watchdog_without_a_position_source():
+    session, player, scheduler, clock, probe, logger, state, persist = _session(_m3u_snapshot())
+    session.start()
+    session.on_av_started()
+
+    _run(scheduler, clock, 5 * playback.STALL_TIMEOUT_SECONDS)
+
+    assert session.state == 'playing'
+
+
+def test_stall_and_late_stop_callbacks_reconnect_only_once():
+    session, player, scheduler, clock, probe, logger, state, persist, progress = _playing_live_session()
+    _past_stall(scheduler, clock, progress)
+    player.playing = False
+
+    # The stalled stream's teardown reports more than once.
+    session.on_stopped()
+    session.on_error()
+    session.on_ended()
+    _run(scheduler, clock, 3 * (playback.STOP_POLL_SECONDS + playback.STOP_SETTLE_SECONDS), progress)
+
+    assert len(player.plays) == 2
+    assert state.calls.count(('reconnecting', None)) == 2  # Drop, then Attempt 1
+    assert session.state == 'reconnecting'
+
+
+def test_drop_then_stale_watchdog_tick_does_not_reconnect_twice():
+    session, player, scheduler, clock, probe, logger, state, persist, progress = _playing_live_session()
+    _run(scheduler, clock, playback.STALL_TIMEOUT_SECONDS - 2, progress)  # frozen, nearly a stall
+    player.playing = False
+
+    session.on_stopped()  # a real Drop arrives first
+    scheduler.advance(0)
+    assert len(player.plays) == 2
+
+    _run(scheduler, clock, playback.START_TIMEOUT_SECONDS - 1, progress)
+
+    assert len(player.plays) == 2
+    assert player.stop_calls == 1
+
+
+def test_watchdog_tick_already_in_flight_when_a_drop_arrives_does_nothing():
+    session, player, scheduler, clock, probe, logger, state, persist, progress = _playing_live_session()
+    _run(scheduler, clock, playback.STALL_TIMEOUT_SECONDS, progress)  # frozen
+    # A real threading.Timer can already be running (blocked on the session
+    # lock) when it is cancelled; capture the pending tick as such a timer.
+    in_flight = [e['fn'] for e in scheduler._pending if not e['cancelled']]
+    player.playing = False
+    session.on_stopped()  # Drop
+    scheduler.advance(0)
+    assert len(player.plays) == 2
+    clock.advance(10)
+
+    for fn in in_flight:
+        fn()
+    _run(scheduler, clock, playback.START_TIMEOUT_SECONDS - 12, progress)
+
+    assert len(player.plays) == 2
+    assert player.stop_calls == 1
+    assert state.calls.count(('reconnecting', None)) == 2
+
+
+def test_stray_callback_between_reconnect_attempts_does_not_burn_an_attempt():
+    session, player, scheduler, clock, probe, logger, state, persist, progress = _playing_live_session()
+    clock.advance(10)
+    player.playing = False
+    session.on_stopped()  # Drop
+    scheduler.advance(0)
+    assert len(player.plays) == 2
+    session.on_stopped()  # Attempt 1 fails; Attempt 2 due in 3s
+
+    session.on_stopped()  # stray callbacks while waiting
+    session.on_error()
+    scheduler.advance(3)
+
+    assert len(player.plays) == 3
+    assert session.state == 'reconnecting'
+    scheduler.advance(10)
+    assert len(player.plays) == 3  # no duplicate Attempt from a second timer
+
+
+def test_reconnect_attempt_timeout_waits_for_the_stream_to_stop_before_the_next():
+    session, player, scheduler, clock, probe, logger, state, persist, progress = _playing_live_session()
+    clock.advance(10)
+    player.playing = False
+    session.on_stopped()  # Drop
+    scheduler.advance(0)
+    assert len(player.plays) == 2
+
+    player.playing = True  # Attempt 1 hangs while opening
+    _run(scheduler, clock, playback.START_TIMEOUT_SECONDS)
+    assert player.stop_calls == 2
+    _run(scheduler, clock, 10)
+    assert len(player.plays) == 2  # never opened over the hung stream
+
+    player.playing = False
+    session.on_stopped()  # the hung open's own stop callback: consumed
+    _run(scheduler, clock,
+         playback.STOP_POLL_SECONDS + playback.STOP_SETTLE_SECONDS + playback.RECONNECT_DELAYS[1] + 1)
+
+    assert len(player.plays) == 3
+    assert session.state == 'reconnecting'

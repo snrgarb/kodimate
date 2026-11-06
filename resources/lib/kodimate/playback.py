@@ -30,6 +30,25 @@ MAX_START_ATTEMPTS = 2
 RECONNECT_DELAYS = (0, 3, 6)
 PROBE_TIMEOUT_SECONDS = 5
 
+# Stall watchdog (issue #79): a live session that is Playing but whose
+# player position has not moved by STALL_PROGRESS_SECONDS for
+# STALL_TIMEOUT_SECONDS (user pause excluded) is treated as a Drop.
+STALL_TIMEOUT_SECONDS = 20
+STALL_POLL_SECONDS = 2
+STALL_PROGRESS_SECONDS = 1.0
+
+# Replacing a stream the session itself stopped (a stall, a start timeout):
+# never open the next stream until the old one is fully gone (ADR 0007,
+# issue #80). Poll isPlaying() every STOP_POLL_SECONDS; the stream is gone
+# once the player is idle and its stop callback has arrived (or
+# STOP_CALLBACK_WAIT_SECONDS passed without one); then wait
+# STOP_SETTLE_SECONDS more. If the player is still busy after
+# STOP_WAIT_LIMIT_SECONDS, fail rather than open over it.
+STOP_POLL_SECONDS = 1
+STOP_CALLBACK_WAIT_SECONDS = 5
+STOP_SETTLE_SECONDS = 3
+STOP_WAIT_LIMIT_SECONDS = 30
+
 _NO_FALLBACK = object()
 
 
@@ -178,8 +197,15 @@ class PlaybackSession(object):
     def __init__(self, snapshot, player, probe, scheduler, clock,
                  persist_learned_form, on_state, logger=None,
                  catchup=None, persist_catchup_form=None, resolver=None,
-                 host_offset=None, live_timeshift=False, catchup_inputstream=True):
+                 host_offset=None, live_timeshift=False, catchup_inputstream=True,
+                 position=None, paused=None):
         self.snapshot = snapshot
+        # position: returns the player's position in seconds, or None when
+        # unreadable; None disables the stall watchdog. paused: True while
+        # the user has playback paused (never a stall). Both are called
+        # without the session lock held.
+        self.position = position
+        self.paused = paused if paused is not None else (lambda: False)
         self.player = player
         self.probe = probe
         self.scheduler = scheduler
@@ -219,6 +245,13 @@ class PlaybackSession(object):
         self._reconnect_timer = None
         self._explicit_format = bool(snapshot.get('stream_format'))
         self._probing = False
+        self._stall_token = 0
+        self._stall_timer = None
+        self._stall_ref_position = None
+        self._stall_ref_clock = None
+        self._stop_wait = None
+        self._stop_wait_token = 0
+        self._stop_wait_timer = None
 
     # -- entry point ---------------------------------------------------
 
@@ -235,6 +268,8 @@ class PlaybackSession(object):
                 return
             self._cancel_start_timer()
             self._cancel_reconnect_timer()
+            self._cancel_stall_watchdog()
+            self._cancel_stop_wait()
             if self.state in ('connecting', 'reconnecting'):
                 self._debug_attempt_outcome('aborted')
             self._alive = False
@@ -245,13 +280,14 @@ class PlaybackSession(object):
     def on_av_started(self):
         with self._lock:
             self.logger.debug('Playback callback: onAVStarted')
-            if (not self._alive or self._probing
+            if (not self._alive or self._probing or self._between_attempts()
                     or self.state not in ('connecting', 'reconnecting')):
                 return
             self._cancel_start_timer()
             self._av_started_at = self.clock()
             self.state = 'playing'
             self._log_attempt('playing')
+            self._arm_stall_watchdog()
             if self._phase == 'start' and self._attempt_number == 2 and self.snapshot['kind'] == 'xtream':
                 if self.catchup is not None:
                     if not self._explicit_catchup_form and self.persist_catchup_form is not None:
@@ -280,6 +316,18 @@ class PlaybackSession(object):
     def _handle_stop_or_error(self, is_error):
         if not self._alive or self._probing or self.state == 'failed':
             return
+        if self._stop_wait is not None:
+            # The stream this session stopped itself (stall, start timeout)
+            # reporting its own teardown: what _stop_wait_poll waits for,
+            # not a failure of anything.
+            self._stop_wait['callback'] = True
+            self.logger.debug('Playback stop confirmed by callback')
+            return
+        if self._between_attempts():
+            # No stream is open between two Reconnect Attempts; a late
+            # callback from the previous one must not burn the next.
+            return
+        self._cancel_stall_watchdog()
         if is_error:
             is_start_failure = True
         elif self.state in ('connecting', 'reconnecting'):
@@ -301,19 +349,28 @@ class PlaybackSession(object):
     def _on_start_timeout(self):
         with self._lock:
             self.logger.debug('Playback timer: start timeout')
-            if (not self._alive or self._probing
+            if (not self._alive or self._probing or self._stop_wait is not None
                     or self.state not in ('connecting', 'reconnecting')):
                 return
+            self._start_timer = None
+            # The Attempt is still opening (an ffmpegdirect open can hang):
+            # stop it and only fail the Attempt -- which may open the next
+            # one -- once it is fully gone (ADR 0007).
             if self._phase == 'reconnect':
-                self._reconnect_attempt_failed()
+                self._stop_then(self._reconnect_attempt_failed)
             else:
-                self._start_attempt_failed()
+                self._stop_then(self._start_attempt_failed)
 
     def _reconnect_fire(self, attempt_number):
         with self._lock:
             self.logger.debug('Playback timer: reconnect attempt {0}'.format(attempt_number))
-            if not self._alive or self._phase != 'reconnect':
+            # Only the most recently scheduled Attempt may fire: a timer
+            # cancelled after it had already started must not open a
+            # second, concurrent stream.
+            if (not self._alive or self._phase != 'reconnect'
+                    or attempt_number != self._reconnect_delay_index):
                 return
+            self._reconnect_timer = None
             self._begin_attempt('reconnect', attempt_number, self._form)
 
     def _start_attempt_failed(self):
@@ -369,17 +426,26 @@ class PlaybackSession(object):
         else:
             self._fail('unavailable')
 
-    def _enter_reconnecting(self):
-        self.player.stop()
-        self._debug_attempt_outcome('dropped')
+    def _enter_reconnecting(self, stalled=False):
+        self._cancel_stall_watchdog()
+        if not stalled:
+            # A Drop: the player has already stopped on its own.
+            self.player.stop()
+        self._debug_attempt_outcome('stalled' if stalled else 'dropped')
         self._phase = 'reconnect'
         self._reconnect_delay_index = 0
         self.state = 'reconnecting'
         self.reason = None
         self.on_state('reconnecting', None)
-        self._schedule_next_reconnect()
+        if stalled:
+            # The stalled stream is still open: stop it and wait until it
+            # is fully gone before the first Reconnect Attempt (ADR 0007).
+            self._stop_then(self._schedule_next_reconnect)
+        else:
+            self._schedule_next_reconnect()
 
     def _schedule_next_reconnect(self):
+        self._cancel_reconnect_timer()
         delay = RECONNECT_DELAYS[self._reconnect_delay_index]
         attempt_number = self._reconnect_delay_index + 1
         self._reconnect_delay_index += 1
@@ -387,9 +453,142 @@ class PlaybackSession(object):
             delay, lambda: self._reconnect_fire(attempt_number)
         )
 
+    def _between_attempts(self):
+        """True while no stream of this session is open: a Reconnect
+        Attempt is scheduled but not yet started, or a stopped stream is
+        still being waited out."""
+        return self._reconnect_timer is not None or self._stop_wait is not None
+
+    # -- stall watchdog (issue #79) -----------------------------------------
+
+    def _arm_stall_watchdog(self):
+        # Live sessions only: a Catch-up stream legitimately stops moving at
+        # its programme's end, which the window routes to Up-next.
+        if self.position is None or self.catchup is not None:
+            return
+        self._cancel_stall_watchdog()
+        token = self._stall_token
+        self._stall_ref_position = None
+        self._stall_ref_clock = self.clock()
+        self._stall_timer = self.scheduler(STALL_POLL_SECONDS, lambda: self._stall_poll(token))
+
+    def _cancel_stall_watchdog(self):
+        self._stall_token += 1
+        if self._stall_timer is not None:
+            self._stall_timer.cancel()
+            self._stall_timer = None
+
+    def _stall_poll(self, token):
+        with self._lock:
+            if token != self._stall_token or not self._alive or self.state != 'playing':
+                return
+        # Ask Kodi outside the lock: player callbacks must never wait on a
+        # Kodi call made from this timer thread.
+        try:
+            paused = bool(self.paused())
+            position = self.position()
+        except Exception:
+            paused, position = False, None
+        with self._lock:
+            if token != self._stall_token or not self._alive or self.state != 'playing':
+                return
+            now = self.clock()
+            if paused or position is None:
+                # User pause, or nothing to measure: no evidence of a stall;
+                # resuming gets a full STALL_TIMEOUT_SECONDS.
+                self._stall_ref_position = None
+                self._stall_ref_clock = now
+            elif (self._stall_ref_position is None
+                    or abs(position - self._stall_ref_position) >= STALL_PROGRESS_SECONDS):
+                # Progress is the position moving, either way: playing
+                # Behind live inside the Timeshift buffer, or a seek, counts.
+                self._stall_ref_position = position
+                self._stall_ref_clock = now
+            elif now - self._stall_ref_clock >= STALL_TIMEOUT_SECONDS:
+                self._stall_timer = None
+                self.logger.log(
+                    'Playback stalled channel={0} provider={1} position={2:.1f}s '
+                    'no progress for {3:.1f}s; reconnecting'.format(
+                        self.snapshot['channel_key'], self.snapshot['provider_id'],
+                        position, now - self._stall_ref_clock,
+                    )
+                )
+                self._enter_reconnecting(stalled=True)
+                return
+            self._stall_timer = self.scheduler(STALL_POLL_SECONDS, lambda: self._stall_poll(token))
+
+    # -- replacing a stream the session stopped itself (ADR 0007) -------------
+
+    def _stop_then(self, then):
+        """Stop the player and run `then` (with the lock held) only once the
+        stopped stream is fully gone: isPlaying() false, plus its
+        onPlayBackStopped (or STOP_CALLBACK_WAIT_SECONDS without one), plus
+        STOP_SETTLE_SECONDS. Stop-then-immediately-open on a stalled or
+        still-opening inputstream.ffmpegdirect stream crashed Kodi (#80).
+        Until then every player callback is consumed as that stream's own
+        teardown."""
+        self._cancel_stop_wait()
+        token = self._stop_wait_token
+        self._stop_wait = {'since': self.clock(), 'callback': False, 'then': then}
+        self.player.stop()
+        self._stop_wait_timer = self.scheduler(STOP_POLL_SECONDS, lambda: self._stop_wait_poll(token))
+
+    def _cancel_stop_wait(self):
+        self._stop_wait_token += 1
+        self._stop_wait = None
+        if self._stop_wait_timer is not None:
+            self._stop_wait_timer.cancel()
+            self._stop_wait_timer = None
+
+    def _player_is_playing(self):
+        try:
+            return bool(self.player.isPlaying())
+        except Exception:
+            return False
+
+    def _stop_wait_poll(self, token):
+        playing = self._player_is_playing()  # Kodi call, lock not held
+        with self._lock:
+            wait = self._stop_wait
+            if token != self._stop_wait_token or wait is None or not self._alive:
+                return
+            elapsed = self.clock() - wait['since']
+            if not playing and (wait['callback'] or elapsed >= STOP_CALLBACK_WAIT_SECONDS):
+                self.logger.log(
+                    'Playback stopped stream gone after {0:.1f}s (callback={1}); '
+                    'opening next in {2}s'.format(
+                        elapsed, 'yes' if wait['callback'] else 'no', STOP_SETTLE_SECONDS
+                    )
+                )
+                self._stop_wait_timer = self.scheduler(
+                    STOP_SETTLE_SECONDS, lambda: self._stop_wait_settled(token)
+                )
+                return
+            if elapsed >= STOP_WAIT_LIMIT_SECONDS:
+                self.logger.log(
+                    'Playback stopped stream still busy after {0:.1f}s; '
+                    'not opening a new stream over it'.format(elapsed)
+                )
+                self._fail('unavailable')
+                return
+            self._stop_wait_timer = self.scheduler(
+                STOP_POLL_SECONDS, lambda: self._stop_wait_poll(token)
+            )
+
+    def _stop_wait_settled(self, token):
+        with self._lock:
+            wait = self._stop_wait
+            if token != self._stop_wait_token or wait is None or not self._alive:
+                return
+            self._stop_wait = None
+            self._stop_wait_timer = None
+            wait['then']()
+
     def _fail(self, reason):
         self._cancel_start_timer()
         self._cancel_reconnect_timer()
+        self._cancel_stall_watchdog()
+        self._cancel_stop_wait()
         if self.catchup is not None:
             reason = 'catchup_unavailable'
         self.state = 'failed'

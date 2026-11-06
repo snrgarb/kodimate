@@ -2911,3 +2911,62 @@ def test_rewind_forward_remote_actions_seek(tmp_path):
     window.onAction(xbmcgui.Action(xbmcgui.ACTION_PLAYER_FORWARD))
     window.scheduler.advance(0.75)
     assert window.player.seek_calls == [40, 50]
+
+
+# -- stall detection (issue #79) ----------------------------------------------
+
+def _run_frozen(window, seconds):
+    for _ in range(seconds):
+        window.clock.advance(1)
+        window.scheduler.advance(1)
+
+
+def _stall_seconds():
+    return playback.STALL_TIMEOUT_SECONDS + 2 * playback.STALL_POLL_SECONDS
+
+
+def test_stalled_live_session_shows_reconnecting(tmp_path):
+    import xbmcaddon
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    window.player.time = 15  # Player.Time frozen
+
+    _run_frozen(window, _stall_seconds())
+
+    assert window.getProperty('state') == 'reconnecting'
+    assert window.getProperty('status_text') == xbmcaddon.Addon().getLocalizedString(32085)
+    assert window.player.stop_calls == 1
+
+
+def test_user_pause_in_the_window_is_not_a_stall(tmp_path):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    window.player.time = 15
+
+    window._toggle_pause()
+    _run_frozen(window, 3 * _stall_seconds())
+
+    assert window.getProperty('paused') == '1'
+    assert window.session.state == 'playing'
+    assert window.player.stop_calls == 0
+
+
+def test_kodi_caching_is_not_a_user_pause(tmp_path):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    window.player.time = 15
+    xbmc.set_condition('Player.Paused', True)
+    xbmc.set_condition('Player.Caching', True)
+
+    _run_frozen(window, _stall_seconds())
+
+    assert window.session.state == 'reconnecting'
