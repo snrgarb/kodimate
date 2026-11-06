@@ -227,7 +227,7 @@ def test_empty_row_shows_next_programme_hint(tmp_path, monkeypatch):
         assert cells[0]['secondary'] == 'Next: ' + expected_hint
 
         _no_event_image, no_event_label, no_event_desc = window._pool[0][0]
-        assert no_event_label.getLabel() == '[COLOR FFCCCCCC]String 32139[/COLOR]'
+        assert no_event_label.getLabel() == '[COLOR FFFFFFFF]String 32139[/COLOR]'
         assert 'Later Show' in no_event_desc.getLabel()
     finally:
         conn.close()
@@ -498,7 +498,7 @@ def test_past_cell_is_dimmed_but_cursor_cell_is_not(tmp_path):
             {'start': now_snapshot, 'end': t0 + timedelta(hours=2), 'filler': False}, window._tz,
         )
         assert past_desc.getLabel() == '[COLOR FF606060]%s[/COLOR]' % past_range
-        assert current_desc.getLabel() == '[COLOR FFE0E0E0]%s[/COLOR]' % current_range
+        assert current_desc.getLabel() == '[COLOR FFFFFFFF]%s[/COLOR]' % current_range
     finally:
         conn.close()
 
@@ -529,7 +529,7 @@ def test_cell_shows_time_range_below_title_with_colour_by_state(tmp_path):
             {'start': now_snapshot, 'end': t0 + timedelta(hours=2), 'filler': False}, window._tz,
         )
         assert past_desc.getLabel() == '[COLOR FF606060]%s[/COLOR]' % past_range
-        assert current_desc.getLabel() == '[COLOR FFE0E0E0]%s[/COLOR]' % current_range
+        assert current_desc.getLabel() == '[COLOR FFFFFFFF]%s[/COLOR]' % current_range
     finally:
         conn.close()
 
@@ -926,7 +926,7 @@ def test_playable_past_cell_has_no_glyph_and_is_not_greyed(tmp_path):
         window._relayout()
 
         past_label = window._pool[0][0][1]
-        assert past_label.getLabel() == '[COLOR FFCCCCCC]Past Show[/COLOR]'
+        assert past_label.getLabel() == '[COLOR FFFFFFFF]Past Show[/COLOR]'
     finally:
         conn.close()
 
@@ -2241,7 +2241,7 @@ def test_right_from_column_enters_grid_with_cell_highlighted_at_travel_axis(tmp_
         assert window.getFocusId() == CHANNEL_LIST_ID
         cell = window._row_cells[0][0]
         image, _label, _desc = window._pool[0][cell['pool_index']]
-        assert image._color_diffuse == 'FF3A6EA5'
+        assert image._color_diffuse == 'FF116EB9'
     finally:
         conn.close()
 
@@ -2261,7 +2261,7 @@ def test_no_cell_highlighted_while_in_column_zone(tmp_path):
 
         for image, _label, _desc in window._pool[0]:
             if image.isVisible():
-                assert image._color_diffuse != 'FF3A6EA5'
+                assert image._color_diffuse != 'FF116EB9'
     finally:
         conn.close()
 
@@ -2289,7 +2289,7 @@ def test_back_from_grid_moves_to_column_without_closing(tmp_path):
         assert window.getFocusId() == CHANNEL_LIST_ID
         cell = window._row_cells[0][0]
         image, _label, _desc = window._pool[0][cell['pool_index']]
-        assert image._color_diffuse != 'FF3A6EA5'
+        assert image._color_diffuse != 'FF116EB9'
         assert window.getProperty('hint4_texture') == 'hint_info.png'
         assert window.getProperty('hint5_texture') == 'hint_star.png'
     finally:
@@ -2966,8 +2966,8 @@ def test_now_badge_sits_in_time_row_centred_on_now_line(tmp_path, monkeypatch):
 
         badge_image = window.getControl(win_guide._NOW_BADGE_IMAGE_ID)
         badge_label = window.getControl(win_guide._NOW_BADGE_LABEL_ID)
-        assert badge_image.getY() == win_guide._STRIP_HEIGHT
-        assert badge_label.getY() == win_guide._STRIP_HEIGHT
+        assert badge_image.getY() == win_guide._HEADER_Y
+        assert badge_label.getY() == win_guide._HEADER_Y
         assert badge_image.getX() == window.now_line.getX() - win_guide._NOW_BADGE_WIDTH // 2
         assert badge_label.getX() == window.now_line.getX() - win_guide._NOW_BADGE_WIDTH // 2
     finally:
@@ -3815,7 +3815,7 @@ def test_header_labels_are_placed_at_their_slot_start(tmp_path, monkeypatch):
         for i in range(win_guide._HEADER_SLOTS):
             for control_id in (win_guide._HEADER_LABEL_IDS[i], win_guide._HEADER_NOW_LABEL_IDS[i]):
                 assert window.getControl(control_id).getX() == expected[i]
-                assert window.getControl(control_id).getY() == win_guide._STRIP_HEIGHT
+                assert window.getControl(control_id).getY() == win_guide._HEADER_Y
     finally:
         conn.close()
 
@@ -3839,17 +3839,17 @@ def test_now_line_uses_the_same_mapping_as_the_header(tmp_path, monkeypatch):
     (32, [1]),
     # Edges measured on the TV (run 2): a grey "HH:MM" label's ink is 71 px
     # wide and starts 5 px into the label; the white now-slot label (font12)
-    # is narrower, 60 px. 30 min = 205.8 px, badge 80 px centred.
+    # is narrower, 60 px. 30 min = 202.5 px (grid 1215 px), badge 80 px centred.
     # The badge leaving the white now-slot label (its right edge, 60 px):
-    (16 + 18 / 60.0, [0]),      # badge's left edge still on the hh:00 ink
-    (16 + 24 / 60.0, []),       # 16:24 past: clear of it
+    (16 + 36 / 60.0, [0]),      # badge's left edge still on the hh:00 ink
+    (16 + 42 / 60.0, []),       # 16:42 past: clear of it
     (17.9, []),                 # was still hidden with the grey 71 px width
-    (46 + 18 / 60.0, [1]),      # same for the hh:30 label once it is the now slot
-    (46 + 26 / 60.0, []),
+    (46 + 30 / 60.0, [1]),      # same for the hh:30 label once it is the now slot
+    (46 + 42 / 60.0, []),
     # The badge reaching the next, grey label (71 px):
-    (26, []),                   # 4:00 before hh:30: not yet on its ink
-    (26 + 10 / 60.0, [1]),      # 3:50 before: badge reaches the hh:30 ink
-    (56 + 6 / 60.0, []),
+    (26 - 6 / 60.0, []),        # 4:06 before hh:30: not yet on its ink
+    (26 + 6 / 60.0, [1]),       # 3:54 before: badge reaches the hh:30 ink
+    (56, []),
     (56 + 12 / 60.0, [2]),
 ])
 def test_now_badge_hides_the_label_it_overlaps(tmp_path, monkeypatch, minutes_past, hidden):
@@ -3880,3 +3880,153 @@ def test_skin_header_labels_are_left_aligned_and_honour_the_hidden_flag():
             assert control.findtext('label') == '$INFO[Window.Property(guide_header%d)]' % i
             assert control.findtext('align', 'left') == 'left'
             assert 'String.IsEmpty(Window.Property(guide_header%d_hidden))' % i in control.findtext('visible')
+
+
+# -- Live TV v2: grid geometry, Channel column, cursor treatment (#86) --------
+
+def test_geometry_constants_match_the_v2_layout():
+    assert win_guide._RAIL_WIDTH == 119
+    assert (win_guide._PANEL_X, win_guide._PANEL_WIDTH) == (133, 370)
+    assert win_guide._COLUMN_X == 519
+    assert win_guide._COLUMN_X + win_guide._COLUMN_WIDTH == 695
+    assert win_guide._GRID_X == 697
+    assert win_guide._GRID_WIDTH == 1215
+    assert win_guide._GRID_X + win_guide._GRID_WIDTH == 1912
+    assert (win_guide._HEADER_Y, win_guide._GRID_Y) == (311, 367)
+    assert win_guide._ROW_HEIGHT == 80
+    assert win_guide._VISIBLE_ROWS == 7
+    assert win_guide._HINT_BAR_Y == 367 + 7 * 80 + 8
+
+
+def _skin_by_id():
+    root = ET.parse(_SKIN_XML).getroot()
+    return root, {c.get('id'): c for c in root.iter('control') if c.get('id')}
+
+
+def _rect(control):
+    return tuple(int(control.findtext(tag)) for tag in ('posx', 'posy', 'width', 'height'))
+
+
+def test_skin_channel_column_matches_the_geometry_constants():
+    _root, by_id = _skin_by_id()
+    column = by_id[str(CHANNEL_LIST_ID)]
+    assert _rect(column) == (
+        win_guide._COLUMN_X, win_guide._GRID_Y, win_guide._COLUMN_WIDTH,
+        win_guide._VISIBLE_ROWS * win_guide._ROW_HEIGHT,
+    )
+    for layout in ('itemlayout', 'focusedlayout'):
+        node = column.find(layout)
+        assert int(node.get('width')) == win_guide._COLUMN_WIDTH
+        assert int(node.get('height')) == win_guide._ROW_HEIGHT
+    # Logo tile and initials, no grey placeholder square.
+    text = ET.tostring(column, encoding='unicode')
+    assert 'ff2d3134' in text
+    assert 'ListItem.Property(initials)' in text
+    assert 'channel-placeholder.png' not in text
+
+
+def test_skin_focused_channel_cell_depends_on_the_zone():
+    _root, by_id = _skin_by_id()
+    focused = by_id[str(CHANNEL_LIST_ID)].find('focusedlayout')
+    fills = {c.findtext('colordiffuse'): c.findtext('visible') for c in focused.iter('control')
+             if c.findtext('texture') == 'white.png'}
+    grid = 'String.IsEqual(Window.Property(guide_zone),grid)'
+    assert fills['ff126cb5'] == '!' + grid
+    assert fills['ff1b2125'] == grid
+    assert fills['ff1e96e6'] == grid
+
+
+def test_skin_hint_bar_sits_under_the_last_row_with_no_background():
+    root, _by_id = _skin_by_id()
+    groups = [g for g in root.iter('control') if g.get('type') == 'group'
+              and g.findtext('visible') == '!String.IsEmpty(Window.Property(hint_bar))']
+    assert len(groups) == 1
+    children = list(groups[0].findall('control'))
+    assert [c.get('type') for c in children] == ['grouplist']
+    assert _rect(children[0]) == (
+        win_guide._COLUMN_X, win_guide._HINT_BAR_Y,
+        win_guide._GRID_X + win_guide._GRID_WIDTH - win_guide._COLUMN_X, win_guide._HINT_BAR_HEIGHT,
+    )
+
+
+def test_guide_zone_property_follows_the_zone(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0, epg_channel_id="x1")
+        window = _window(conn)
+        assert window.getProperty('guide_zone') == 'column'
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_RIGHT))
+        assert window.getProperty('guide_zone') == 'grid'
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))
+        assert window.getProperty('guide_zone') == 'column'
+    finally:
+        conn.close()
+
+
+def test_cell_text_sits_at_the_v2_offsets(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0, epg_channel_id="x1")
+        eid = _epg_source(conn, pid)
+        window = _window(conn)
+        viewport_start = window._viewport_start
+        _programme(conn, eid, "x1", guide.format_iso(viewport_start),
+                   guide.format_iso(viewport_start + timedelta(hours=1)), "Show A")
+        window._load_programmes()
+        window._relayout()
+        image, label, desc = window._pool[0][0]
+        assert (image.getX(), image.getY()) == (win_guide._GRID_X, win_guide._GRID_Y)
+        assert image.getHeight() == win_guide._ROW_HEIGHT - 2
+        assert (label.getX(), label.getY()) == (win_guide._GRID_X + 12, win_guide._GRID_Y + 10)
+        assert (desc.getX(), desc.getY()) == (win_guide._GRID_X + 12, win_guide._GRID_Y + 44)
+        assert image._color_diffuse == 'FF1D2022'
+    finally:
+        conn.close()
+
+
+def _airing_window(conn):
+    # Row 0: an airing programme then a later one, so Right moves the
+    # cursor off the airing cell without scrolling.
+    pid = _provider(conn)
+    _channel(conn, pid, "a", "Alpha", 0, epg_channel_id="x1")
+    eid = _epg_source(conn, pid)
+    window = _window(conn)
+    now = datetime.utcnow()
+    window._viewport_start = guide.round_down_30_local(now - timedelta(hours=1), window._tz)
+    _programme(conn, eid, "x1", guide.format_iso(now - timedelta(minutes=10)),
+               guide.format_iso(now + timedelta(minutes=10)), "Now show")
+    _programme(conn, eid, "x1", guide.format_iso(now + timedelta(minutes=10)),
+               guide.format_iso(now + timedelta(hours=3)), "Later show")
+    window._cursor_time = now
+    window._load_programmes()
+    window._relayout()
+    return window
+
+
+def _progress_colour(window, title):
+    for cell in window._row_cells[0]:
+        if cell['title'] == title:
+            return window._progress_pool[0][cell['pool_index']]._color_diffuse
+    raise AssertionError('cell not found: %s' % title)
+
+
+def test_cursor_cell_progress_uses_the_light_variant(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        window = _airing_window(conn)
+        # Column zone: no cursor cell, the airing cell keeps the blue line.
+        assert _progress_colour(window, 'Now show') == 'FF2594E7'
+
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_RIGHT))  # column -> grid
+        assert window._zone == 'grid'
+        assert _progress_colour(window, 'Now show') == 'FF96DAFA'
+
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_RIGHT))  # cursor -> "Later show"
+        assert _progress_colour(window, 'Now show') == 'FF2594E7'
+
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))  # back onto the airing cell
+        assert _progress_colour(window, 'Now show') == 'FF96DAFA'
+    finally:
+        conn.close()
