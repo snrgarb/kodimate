@@ -1,5 +1,9 @@
 _settings = {}
 open_settings_calls = []
+# False mimics real Kodi when the add-on's strings.po was never loaded into
+# this Kodi process (add-on copied in + UpdateLocalAddons, issue #78): every
+# getLocalizedString() returns a plain empty str, and '' % value raises.
+_strings_loaded = True
 
 
 class _LocalizedString(str):
@@ -47,6 +51,8 @@ class Addon(object):
         _settings[key] = value
 
     def getLocalizedString(self, string_id):
+        if not _strings_loaded:
+            return ''
         return _LocalizedString("String {0}".format(string_id))
 
     def openSettings(self):

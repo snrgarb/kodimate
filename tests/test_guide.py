@@ -916,3 +916,10 @@ def test_next_programme_hint_ignores_programme_before_after():
     ]
     hint = guide.next_programme_hint(programmes, after, now, today_label='Today', tz=timezone.utc)
     assert hint == 'Show C (Today 20:00)'
+
+
+def test_date_label_today_with_empty_today_label_falls_back_to_weekday():
+    # Issue #78: with strings.po not loaded the Guide read ", 18 Sep".
+    now = datetime(2026, 9, 18, 10, 0)
+    at_time = datetime(2026, 9, 18, 18, 0)
+    assert guide.date_label(at_time, now, today_label='', tz=timezone.utc) == 'Fri, 18 Sep'

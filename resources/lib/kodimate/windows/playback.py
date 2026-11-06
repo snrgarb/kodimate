@@ -16,7 +16,7 @@ import xbmc
 import xbmcaddon
 import xbmcgui
 
-from .. import autoplay, catchup, channels, guide, ipc, log, osd, playback, seek, urls
+from .. import autoplay, catchup, channels, guide, ipc, l10n, log, osd, playback, seek, urls
 from .. import player as player_module
 from .. import providers
 from . import programme_info
@@ -512,8 +512,8 @@ class PlaybackWindow(xbmcgui.WindowXML):
         if state == 'failed' and reason == 'catchup_unavailable':
             self.setProperty('state', state)
             self.setProperty('reason', reason)
-            self.notify('Kodimate', addon.getLocalizedString(_STR_CATCHUP_UNAVAILABLE)
-                        % self.snapshot['provider_name'])
+            self.notify('Kodimate', l10n.format_localized(
+                addon.getLocalizedString(_STR_CATCHUP_UNAVAILABLE), self.snapshot['provider_name']))
             self.close()
             return
         self.setProperty('state', state)
@@ -528,7 +528,8 @@ class PlaybackWindow(xbmcgui.WindowXML):
             string_id = _REASON_STRINGS.get(reason, _STR_UNAVAILABLE)
             text = addon.getLocalizedString(string_id)
             if reason == 'connection_limit' and self.snapshot.get('max_connections'):
-                text = addon.getLocalizedString(_STR_CONNECTION_LIMIT_N) % self.snapshot['max_connections']
+                text = l10n.format_localized(
+                    addon.getLocalizedString(_STR_CONNECTION_LIMIT_N), self.snapshot['max_connections'])
             self.setProperty('status_text', text)
 
         self._playing = (state == 'playing')
@@ -1005,8 +1006,8 @@ class PlaybackWindow(xbmcgui.WindowXML):
     def _rebuild_for_target(self, target_epoch):
         def unavailable():
             addon = xbmcaddon.Addon()
-            self.notify('Kodimate', addon.getLocalizedString(_STR_CATCHUP_UNAVAILABLE)
-                        % self.snapshot['provider_name'])
+            self.notify('Kodimate', l10n.format_localized(
+                addon.getLocalizedString(_STR_CATCHUP_UNAVAILABLE), self.snapshot['provider_name']))
         self._rebuild_at_target(target_epoch, unavailable)
 
     def _player_paused(self):

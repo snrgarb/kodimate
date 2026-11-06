@@ -70,3 +70,64 @@ def test_enabled_provider_autoplay_off_opens_guide_only(default_module, monkeypa
 
     assert providers_calls == []
     assert len(guide_calls) == 1
+
+
+def test_missing_strings_shows_restart_dialog_and_opens_no_window(default_module, monkeypatch, strings_missing):
+    # Issue #78: Kodi has not loaded strings.po (add-on copied in while Kodi
+    # ran); a hard-coded "restart Kodi" dialog replaces the blank UI.
+    providers_calls = _stub(monkeypatch, default_module, 'ProvidersWindow')
+    guide_calls = _stub(monkeypatch, default_module, 'GuideWindow')
+    playback_calls = _stub(monkeypatch, default_module, 'PlaybackWindow')
+    oks = []
+    monkeypatch.setattr(default_module.xbmcgui.Dialog, 'ok', lambda self, h, m: oks.append((h, m)) or True)
+    monkeypatch.setattr(sys, 'argv', ['default.py'])
+
+    default_module.run()
+
+    assert oks == [('Kodimate', default_module.l10n.RESTART_MESSAGE)]
+    assert 'restart Kodi' in oks[0][1]
+    assert providers_calls == [] and guide_calls == [] and playback_calls == []
+
+
+def test_missing_strings_providers_arg_also_shows_restart_dialog(default_module, monkeypatch, strings_missing):
+    providers_calls = _stub(monkeypatch, default_module, 'ProvidersWindow')
+    oks = []
+    monkeypatch.setattr(default_module.xbmcgui.Dialog, 'ok', lambda self, h, m: oks.append((h, m)) or True)
+    monkeypatch.setattr(sys, 'argv', ['default.py', 'providers'])
+
+    default_module.run()
+
+    assert len(oks) == 1
+    assert providers_calls == []
+
+
+def test_loaded_strings_show_no_restart_dialog(default_module, monkeypatch):
+    _stub(monkeypatch, default_module, 'ProvidersWindow')
+    _stub(monkeypatch, default_module, 'GuideWindow')
+    oks = []
+    monkeypatch.setattr(default_module.xbmcgui.Dialog, 'ok', lambda self, h, m: oks.append((h, m)) or True)
+    monkeypatch.setattr(sys, 'argv', ['default.py'])
+
+    default_module.run()
+
+    assert oks == []
+
+
+def test_stale_strings_after_copy_update_show_restart_dialog(default_module, monkeypatch):
+    # Add-on updated by copying files while Kodi ran: Kodi still has the old
+    # version's strings, so the newest string in the shipped strings.po is ''.
+    from kodimate import l10n
+    newest = l10n.newest_string_id(default_module._STRINGS_PO)
+    original = default_module.xbmcaddon.Addon.getLocalizedString
+    monkeypatch.setattr(default_module.xbmcaddon.Addon, 'getLocalizedString',
+                        lambda self, i: '' if i == newest else original(self, i))
+    guide_calls = _stub(monkeypatch, default_module, 'GuideWindow')
+    _stub(monkeypatch, default_module, 'ProvidersWindow')
+    oks = []
+    monkeypatch.setattr(default_module.xbmcgui.Dialog, 'ok', lambda self, h, m: oks.append((h, m)) or True)
+    monkeypatch.setattr(sys, 'argv', ['default.py'])
+
+    default_module.run()
+
+    assert len(oks) == 1
+    assert guide_calls == []
