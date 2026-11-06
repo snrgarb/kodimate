@@ -141,14 +141,20 @@ class PendingRequests(object):
 
 INSTANCE_STALE_SECONDS = 30
 INSTANCE_HEARTBEAT_SECONDS = 5
+# How long a launch waits after writing its token before re-reading it: long
+# enough for a second launch that saw the lock empty at the same moment to
+# have written its own token over ours.
+INSTANCE_SETTLE_SECONDS = 0.4
 _INSTANCE_KEY = _PREFIX + 'instance'
 _FRONT_WINDOW_KEY = _PREFIX + 'front_window'
 
 
 class InstanceLock(object):
-    def __init__(self, token, clock=None, window=None, heartbeat_seconds=INSTANCE_HEARTBEAT_SECONDS):
+    def __init__(self, token, clock=None, window=None, heartbeat_seconds=INSTANCE_HEARTBEAT_SECONDS,
+                 sleep=None):
         self._token = token
         self._clock = clock or time.time
+        self._sleep = sleep or time.sleep
         self._window = window
         self._heartbeat_seconds = heartbeat_seconds
         self._stop = threading.Event()
@@ -175,8 +181,12 @@ class InstanceLock(object):
         if token and token != self._token and self._clock() - beat < INSTANCE_STALE_SECONDS:
             return False
         self._write()
-        # Two launches racing on an empty lock: the last writer wins and
-        # the other one backs off.
+        # Two launches can both find the lock free and both write their
+        # token; the property keeps whichever was written last. Reading it
+        # back at once would only ever see our own write, so wait for any
+        # concurrent writer to land first: only the token still there after
+        # the settle wins, and the other launch backs off.
+        self._sleep(INSTANCE_SETTLE_SECONDS)
         return self._holder()[0] == self._token
 
     def heartbeat(self):

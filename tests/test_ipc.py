@@ -1,4 +1,13 @@
+import pytest
+
 from kodimate import ipc
+
+
+@pytest.fixture(autouse=True)
+def _no_settle_wait(monkeypatch):
+    # InstanceLock.acquire() sleeps INSTANCE_SETTLE_SECONDS for real by
+    # default; tests that care inject their own sleep.
+    monkeypatch.setattr(ipc, 'INSTANCE_SETTLE_SECONDS', 0)
 
 
 class FakeWindow(object):
@@ -272,3 +281,32 @@ def test_bring_to_front_with_no_published_window_does_nothing():
 
     assert ipc.bring_to_front(window=FakeWindow(), execute=calls.append) is False
     assert calls == []
+
+
+def test_acquire_waits_for_a_concurrent_writer_before_claiming_the_lock(monkeypatch):
+    monkeypatch.setattr(ipc, 'INSTANCE_SETTLE_SECONDS', 0.4)
+    window, slept = FakeWindow(), []
+    lock = ipc.InstanceLock('a', clock=_Clock(), window=window, sleep=slept.append)
+
+    assert lock.acquire() is True
+    assert slept == [0.4]
+
+
+def test_a_launch_racing_on_an_empty_lock_backs_off_when_the_other_writes_during_the_settle():
+    window = FakeWindow()
+
+    def other_launch_writes(seconds):
+        window.setProperty('script.kodimate.instance', 'b;1000')
+
+    lock = ipc.InstanceLock('a', clock=_Clock(), window=window, sleep=other_launch_writes)
+
+    assert lock.acquire() is False
+    assert window.getProperty('script.kodimate.instance') == 'b;1000'
+
+
+def test_the_settle_is_skipped_when_a_live_holder_already_refuses_the_launch():
+    window, clock, slept = FakeWindow(), _Clock(), []
+    ipc.InstanceLock('a', clock=clock, window=window).acquire()
+
+    assert ipc.InstanceLock('b', clock=clock, window=window, sleep=slept.append).acquire() is False
+    assert slept == []

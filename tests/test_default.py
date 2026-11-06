@@ -31,6 +31,7 @@ def default_module(tmp_path, monkeypatch):
     import xbmcgui
     xbmcgui._window_properties.pop(10000, None)
     default = _load_default()
+    monkeypatch.setattr(default.ipc, 'INSTANCE_SETTLE_SECONDS', 0)
     monkeypatch.setattr(default.xbmcvfs, 'translatePath', lambda path: str(tmp_path))
     monkeypatch.setattr(default.xbmcaddon.Addon, 'getSettingBool', lambda self, key: False)
     return default
