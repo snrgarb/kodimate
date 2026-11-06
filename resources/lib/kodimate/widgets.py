@@ -130,3 +130,40 @@ def favourites(conn, now, strings, tz=None):
     """Favourites widget: Favourite Channels in Favourite order, excluding
     Hidden, Stale, Disabled and Deleted (like the Guide)."""
     return tiles_for(conn, channels.list_channels(conn, favourites=True), now, strings, tz)
+
+
+ON_NOW_LIMIT = 50
+
+# Listable Channels (channels._BASE_JOIN: not Stale, Disabled or Deleted;
+# plus not Hidden) with a Programme airing at now, in Channel Number order
+# (ties in list order, as number-entry Zapping picks). One query: the airing
+# test is an EXISTS per Channel on idx_programme_channel_end, not a lookup
+# per Channel from Python.
+_ON_NOW_SQL = (
+    "SELECT c.id, c.name, c.logo_url, "
+    "COALESCE(o.number, c.provider_number + p.number_offset, c.position + p.number_offset) "
+    "AS number"
+    + channels._BASE_JOIN
+    + " AND COALESCE(o.hidden, 0) = 0"
+    " AND c.epg_channel_id IS NOT NULL"
+    " AND EXISTS ("
+    "SELECT 1 FROM epg_source e JOIN programme pr ON pr.epg_source_id = e.id"
+    " WHERE e.provider_id = c.provider_id AND pr.xmltv_channel_id = c.epg_channel_id"
+    " AND pr.end > ? AND pr.start <= ?)"
+    " ORDER BY number, p.sort_order, p.id, c.position, c.id"
+    " LIMIT ?"
+)
+
+
+def on_now_channels(conn, now, limit=ON_NOW_LIMIT):
+    """Channel rows {'id', 'name', 'logo_url', 'number'} with a Programme
+    airing at `now` (start <= now < end), for the On now widget."""
+    now_iso = guide.format_iso(now)
+    rows = conn.execute(_ON_NOW_SQL, (now_iso, now_iso, limit)).fetchall()
+    return [{'id': r[0], 'name': r[1], 'logo_url': r[2], 'number': r[3]} for r in rows]
+
+
+def on_now(conn, now, strings, tz=None):
+    """On now widget: Channels with a Programme airing now across enabled
+    Providers, in Channel Number order, at most ON_NOW_LIMIT."""
+    return tiles_for(conn, on_now_channels(conn, now), now, strings, tz)
