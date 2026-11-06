@@ -130,6 +130,10 @@ The screen a playback session was started from (Live TV view, Catch-up browser);
 A user-marked Channel, held in a single flat user-ordered list; there are no multiple lists.
 _Avoid_: Bookmark
 
+**Widget**:
+A read-only directory of Channels that Kodimate serves as a plugin source (`plugin://script.kodimate/?widget=...`) for a skin to show as a home-screen row, e.g. Favourites. Each tile shows the Channel's airing Programme (or "No information") with its progress; selecting it hands the Channel to the Kodimate script, which plays it in its own player. A Widget excludes Hidden, Stale, Disabled and Deleted, like the Guide, and never writes or triggers a Refresh (ADR 0008).
+_Avoid_: shelf, row, home menu
+
 **Zapping**:
 Switching Channels during playback, via up/down navigation or number entry.
 _Avoid_: Channel switching

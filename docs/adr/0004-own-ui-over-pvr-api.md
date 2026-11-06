@@ -11,3 +11,7 @@ Kodimate's goal is a TiviMate-style IPTV client on Kodi 21 Omega / 22 Piers, wit
 ## Consequences
 
 Kodimate reimplements channel list, Guide, OSD, Favourites, and search itself. Kodi-native PVR features (timeshift buffer, recordings, PVR settings, skin PVR windows) are unavailable. Multi-view/PiP is out of scope. The skin must be maintained per Kodi version.
+
+## Amended 2026-11-06
+
+The add-on also has a `pluginsource` extension now, but only as a read-only content feed for skin Widgets, not as Kodimate's UI. See ADR 0008.
