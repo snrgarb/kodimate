@@ -778,3 +778,15 @@ def test_skin_panes_fill_the_screen_to_y_1040_and_clear_the_rail():
     assert channel_posy + channel_height == 1040
     assert programme_posy + programme_height == 1040
     assert channel_posx >= 120  # clear of the 120px Icon rail
+
+
+def test_catchup_channel_header_with_empty_strings_does_not_raise(tmp_path, strings_missing):
+    # Issue #78: '' % window_days raised TypeError and aborted onInit.
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0, catchup_days=5)
+        window = _window(conn)
+        assert window.getProperty('catchup_channel') == '0 Alpha · 5'
+    finally:
+        conn.close()

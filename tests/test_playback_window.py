@@ -2911,3 +2911,35 @@ def test_rewind_forward_remote_actions_seek(tmp_path):
     window.onAction(xbmcgui.Action(xbmcgui.ACTION_PLAYER_FORWARD))
     window.scheduler.advance(0.75)
     assert window.player.seek_calls == [40, 50]
+
+
+# -- empty strings (Kodi has not loaded strings.po, issue #78) --------------
+
+def test_connection_limit_status_with_empty_strings_does_not_raise(tmp_path, strings_missing):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    snapshot['max_connections'] = 2
+    window = _window(conn, snapshot)
+    window.onInit()
+
+    window._on_state('failed', 'connection_limit')
+
+    assert window.getProperty('status_text') == '2'
+
+
+def test_catchup_unavailable_toast_with_empty_strings_does_not_raise(tmp_path, strings_missing):
+    conn = _conn(tmp_path)
+    provider_id, snapshot = _setup_channel(conn)
+    conn.execute("UPDATE provider SET name = 'Acme' WHERE id = ?", (provider_id,))
+    snapshot = playback.load_snapshot(conn, provider_id, snapshot['channel_key'])
+    catchup = {'start': 0, 'end': 3600, 'now': 3600, 'title': 'Old Show',
+               'start_dt': datetime(2026, 1, 1, 10, 0), 'end_dt': datetime(2026, 1, 1, 11, 0),
+               'catchup_id': None}
+    calls = []
+    window = _window(conn, snapshot, catchup=catchup, probe_results=[401],
+                     notify=lambda heading, message: calls.append((heading, message)))
+    window.onInit()
+
+    window.session.on_error()
+
+    assert calls == [('Kodimate', 'Acme')]

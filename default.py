@@ -3,12 +3,15 @@ import sys
 
 _ADDON_PATH = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(_ADDON_PATH, 'resources', 'lib'))
+_STRINGS_PO = os.path.join(_ADDON_PATH, 'resources', 'language', 'resource.language.en_gb',
+                           'strings.po')
 
 import xbmc
 import xbmcaddon
+import xbmcgui
 import xbmcvfs
 
-from kodimate import autoplay, db, log, providers
+from kodimate import autoplay, db, l10n, log, providers
 from kodimate.windows.guide import GuideWindow
 from kodimate.windows.playback import PlaybackWindow
 from kodimate.windows.providers import ProvidersWindow
@@ -17,6 +20,13 @@ from kodimate.windows.providers import ProvidersWindow
 def run():
     log.log("Kodimate script started")
     addon = xbmcaddon.Addon()
+    if not l10n.strings_loaded(addon, _STRINGS_PO):
+        # Issue #78: Kodi has not loaded strings.po in this process (add-on
+        # copied in while Kodi ran); every label would be blank.
+        log.log("Kodimate strings not loaded by Kodi; asking user to restart Kodi",
+                xbmc.LOGWARNING)
+        xbmcgui.Dialog().ok(l10n.RESTART_HEADING, l10n.RESTART_MESSAGE)
+        return
     profile = xbmcvfs.translatePath(addon.getAddonInfo('profile'))
     conn = db.open_db(os.path.join(profile, 'kodimate.db'))
     try:

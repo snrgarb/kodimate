@@ -12,7 +12,7 @@ from datetime import datetime, timedelta
 import xbmcaddon
 import xbmcgui
 
-from .. import catchup, channels, guide, ipc, osd, playback
+from .. import catchup, channels, guide, ipc, l10n, osd, playback
 from .base import BaseWindow
 from .playback import PlaybackWindow
 from .programme_info import ProgrammeInfoDialog
@@ -199,7 +199,7 @@ class CatchupBrowserWindow(BaseWindow):
             self.setProperty('catchup_channel_logo', '')
             return
         addon = xbmcaddon.Addon()
-        suffix = addon.getLocalizedString(_STR_CATCHUP_DAYS) % row['window_days']
+        suffix = l10n.format_localized(addon.getLocalizedString(_STR_CATCHUP_DAYS), row['window_days'])
         self.setProperty('catchup_channel', u'%s %s · %s' % (row['number'], row['name'], suffix))
         self.setProperty('catchup_channel_logo', row['logo_url'] or '')
 

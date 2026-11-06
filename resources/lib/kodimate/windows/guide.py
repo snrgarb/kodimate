@@ -11,7 +11,7 @@ import xbmc
 import xbmcaddon
 import xbmcgui
 
-from .. import autoplay, catchup, channels, guide, ipc, log, osd, playback, providers
+from .. import autoplay, catchup, channels, guide, ipc, l10n, log, osd, playback, providers
 from .base import BaseWindow
 from .catchup_browser import CatchupBrowserWindow
 from .playback import PlaybackWindow
@@ -1143,11 +1143,11 @@ def _epoch(dt):
 
 
 def _format_localized(template, value):
-    # Guards against a stale/untranslated strings.po (no '%s' in the
-    # localized format) raising TypeError on '%' and aborting onInit.
+    # Guards against a stale/untranslated/unloaded strings.po (no '%s' in
+    # the localized format) raising TypeError on '%' and aborting onInit.
     if '%s' not in template:
         return value
-    return template % value
+    return l10n.format_localized(template, value)
 
 
 def _format_remaining(addon, duration):
