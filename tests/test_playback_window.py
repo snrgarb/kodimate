@@ -2915,7 +2915,7 @@ def test_rewind_forward_remote_actions_seek(tmp_path):
     assert window.player.seek_calls == [40, 50]
 
 
-# -- issue #77: external stop / foreign playback end the session; close and
+# -- issue #77: external stop / another add-on's playback end the session; close and
 # re-init never leave a session or transition running ---------------------
 
 def _zap_pending(conn):
@@ -2978,12 +2978,12 @@ def test_stop_classed_external_while_a_transition_awaits_our_own_stop_runs_the_t
     assert window.session.state == 'connecting'
 
 
-def test_foreign_playback_cancels_a_pending_transition(tmp_path):
+def test_other_addon_playback_cancels_a_pending_transition(tmp_path):
     conn = _conn(tmp_path)
     window = _zap_pending(conn)
     plays_before = len(window.player.plays)
 
-    window.on_external_stop('foreign')
+    window.on_external_stop('other_addon')
     window.on_stopped()
     window.scheduler.advance(3)  # the transition's fallback timer
 
@@ -3230,10 +3230,10 @@ def test_zap_off_a_timeshift_stream_that_never_stops_fails_unavailable(tmp_path,
     assert window._pending_transition is None
 
 
-def test_foreign_playback_during_the_full_stop_wait_cancels_the_zap(tmp_path, monkeypatch):
+def test_other_addon_playback_during_the_full_stop_wait_cancels_the_zap(tmp_path, monkeypatch):
     window, busy, plays_before = _timeshift_zap_pending(tmp_path, monkeypatch)
 
-    window.on_external_stop('foreign')
+    window.on_external_stop('other_addon')
     busy[0] = False
     _run_frozen(window, 3 * (playback.STOP_POLL_SECONDS + playback.STOP_SETTLE_SECONDS))
 

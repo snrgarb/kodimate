@@ -415,7 +415,7 @@ class PlaybackSession(object):
     def on_external_stop(self, cause='stop'):
         """A stop Kodimate did not ask for (`cause='stop'`: Kodi's own Stop,
         JSON-RPC `Player.Stop`) or another add-on starting playback
-        (`cause='foreign'`) ends the Playback Session: no Reconnect Attempts
+        (`cause='other_addon'`) ends the Playback Session: no Reconnect Attempts
         (issue #77). The player is left alone -- it is already stopped, or
         now belongs to someone else."""
         with self._lock:
@@ -438,7 +438,7 @@ class PlaybackSession(object):
             self._cancel_stop_wait()
             self.logger.log(
                 'Playback session ended: {0} channel={1} provider={2} state={3}'.format(
-                    'foreign playback' if cause == 'foreign' else 'external stop',
+                    'another add-on started playback' if cause == 'other_addon' else 'external stop',
                     self.snapshot['channel_key'], self.snapshot['provider_id'], self.state,
                 )
             )

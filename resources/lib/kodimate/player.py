@@ -11,7 +11,7 @@ Kodi's onPlayBackStopped is forwarded as `on_stopped()` only when it answers a
 `stop()` Kodimate made on an item that was still open, and as
 `on_external_stop('stop')` otherwise (Kodi's own Stop, JSON-RPC
 `Player.Stop`); an onPlayBackStarted for an item Kodimate did not ask to play
-is `on_external_stop('foreign')`.
+is `on_external_stop('other_addon')`.
 """
 import threading
 import time
@@ -118,7 +118,7 @@ class KodimatePlayer(xbmc.Player):
             return
         session = self._session
         if session is not None:
-            session.on_external_stop('foreign')
+            session.on_external_stop('other_addon')
 
     def onAVStarted(self):
         with self._state_lock:

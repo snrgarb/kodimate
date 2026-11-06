@@ -49,7 +49,7 @@ def test_play_sets_properties_on_the_listitem_when_given():
     assert listitem.getProperty('inputstream.ffmpegdirect.stream_mode') == 'timeshift'
 
 
-# -- issue #77: Kodimate's own stop vs an external stop / foreign playback ----
+# -- issue #77: Kodimate's own stop vs an external stop / another add-on's playback ----
 
 class _Clock(object):
     def __init__(self):
@@ -150,7 +150,7 @@ def test_each_requested_stop_answers_only_one_stop_callback():
     assert target.events == ['stopped', 'external:stop']
 
 
-def test_playback_started_for_kodimates_own_play_is_not_foreign():
+def test_playback_started_for_kodimates_own_play_is_not_another_addons():
     p, target = _attached_player(playing_file='http://other.example/x.mp4')
     p.play('http://edge.example/1.ts', headers={'User-Agent': 'UA'})
 
@@ -159,17 +159,17 @@ def test_playback_started_for_kodimates_own_play_is_not_foreign():
     assert target.events == []
 
 
-def test_playback_started_kodimate_did_not_ask_for_is_foreign():
+def test_playback_started_kodimate_did_not_ask_for_is_another_addons():
     p, target = _attached_player(playing_file='plugin://plugin.video.other/play/1')
     p.play('http://edge.example/1.ts')
     p.onPlayBackStarted()
 
     p.onPlayBackStarted()  # another add-on started playback
 
-    assert target.events == ['external:foreign']
+    assert target.events == ['external:other_addon']
 
 
-def test_repeated_playback_started_for_the_same_kodimate_item_is_not_foreign():
+def test_repeated_playback_started_for_the_same_kodimate_item_is_not_another_addons():
     p, target = _attached_player(playing_file='http://edge.example/1.ts|User-Agent=UA')
     p.play('http://edge.example/1.ts', headers={'User-Agent': 'UA'})
     p.onPlayBackStarted()
@@ -193,7 +193,7 @@ def test_a_late_stop_answer_for_the_previous_item_leaves_the_new_item_tracked():
     p.play('http://edge.example/2.ts')
     p.onPlayBackStopped()  # answers the stop of 1.ts
 
-    p.onPlayBackStarted()  # 2.ts starting: still expected, not foreign
+    p.onPlayBackStarted()  # 2.ts starting: still expected, not another add-on's
     p.stop()  # e.g. 2.ts hit its start timeout
     p.onPlayBackStopped()
 

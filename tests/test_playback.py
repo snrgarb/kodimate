@@ -1241,19 +1241,19 @@ def test_callbacks_after_an_external_stop_are_ignored():
     assert len(player.plays) == 1
 
 
-def test_foreign_playback_ends_session_and_leaves_the_other_playback_alone():
+def test_other_addon_playback_ends_session_and_leaves_the_other_playback_alone():
     session, player, scheduler, clock, probe, logger, state, persist = _playing_session()
     session.on_ended()  # Drop -> waiting for reconnect attempt 1
     plays_before = len(player.plays)
     stops_before = player.stop_calls
 
-    session.on_external_stop('foreign')
+    session.on_external_stop('other_addon')
     scheduler.advance(30)
 
     assert state.calls[-1] == ('stopped', None)
     assert len(player.plays) == plays_before
     assert player.stop_calls == stops_before
-    assert any('foreign playback' in line for line in logger.info_lines)
+    assert any('another add-on started playback' in line for line in logger.info_lines)
 
 
 def test_drop_by_stream_end_still_reconnects():
@@ -1681,11 +1681,11 @@ def test_external_stop_after_the_stalled_stream_is_gone_ends_the_session():
     assert len(player.plays) == 1
 
 
-def test_foreign_playback_during_stall_wait_ends_the_session():
+def test_other_addon_playback_during_stall_wait_ends_the_session():
     session, player, scheduler, clock, probe, logger, state, persist, progress = _playing_live_session()
     _past_stall(scheduler, clock, progress)
 
-    session.on_external_stop('foreign')
+    session.on_external_stop('other_addon')
     player.playing = False
     _run(scheduler, clock, 3 * (playback.STOP_POLL_SECONDS + playback.STOP_SETTLE_SECONDS))
 

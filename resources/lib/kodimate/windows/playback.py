@@ -411,7 +411,7 @@ class PlaybackWindow(xbmcgui.WindowXML):
             self._cancel_upnext()
             self._reset_transient_playback_state()
             if awaiting_own_stop:
-                # Foreign playback took the player while Kodimate was
+                # Another add-on took the player while Kodimate was
                 # between sessions: the deferred one is dropped above.
                 self._playing = False
                 self.setProperty('state', 'stopped')
