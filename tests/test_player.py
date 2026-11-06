@@ -825,3 +825,181 @@ def test_an_external_stop_after_the_reconnect_attempt_started_still_ends_the_ses
     p.onPlayBackStopped()  # JSON-RPC Player.Stop
 
     assert session.state == 'stopped'
+
+
+# -- issue #82 follow-up: Kodi's own "Playback failed" dialog ---------------------
+#
+# Kodi raises its "Playback failed" OK dialog (strings 16026/16027) for every
+# item whose open fails, before Python hears the stop. Kodimate closes it only
+# for an open failure it is handling itself, only in the moments right after
+# that failure, and only when the heading is Kodi's "Playback failed".
+
+_OKDIALOG_ACTIVE = 'Window.IsActive(okdialog)'
+_OKDIALOG_TOPMOST = 'Window.IsDialogTopmost(okdialog)'
+
+
+def _failure_dialog_up(monkeypatch, heading='Playback failed'):
+    import xbmc
+    monkeypatch.setitem(xbmc._conditions, _OKDIALOG_ACTIVE, True)
+    monkeypatch.setitem(xbmc._conditions, _OKDIALOG_TOPMOST, True)
+    monkeypatch.setitem(xbmc._info_labels, 'Control.GetLabel(1)', heading)
+
+
+def _failure_dialog_gone(monkeypatch):
+    import xbmc
+    monkeypatch.setitem(xbmc._conditions, _OKDIALOG_ACTIVE, False)
+    monkeypatch.setitem(xbmc._conditions, _OKDIALOG_TOPMOST, False)
+    monkeypatch.setitem(xbmc._info_labels, 'Control.GetLabel(1)', '')
+
+
+def _builtins():
+    import xbmc
+    return [c for c in xbmc.executebuiltin_calls if c.startswith('Dialog.Close')]
+
+
+def _clear_builtins():
+    import xbmc
+    xbmc.executebuiltin_calls[:] = []
+
+
+def test_kodis_failure_dialog_is_closed_after_an_open_failure_kodimate_handles(monkeypatch):
+    _clear_builtins()
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    _failure_dialog_up(monkeypatch)
+
+    p.onPlayBackStopped()  # OpenInputStream - error opening
+
+    assert target.events == ['open_failed']
+    assert _builtins() == ['Dialog.Close(okdialog)']
+
+
+def test_kodis_failure_dialog_raised_just_after_the_open_failure_is_closed_too(monkeypatch):
+    _clear_builtins()
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    _failure_dialog_gone(monkeypatch)
+
+    p.onPlayBackStopped()
+    assert _builtins() == []
+    _failure_dialog_up(monkeypatch)
+    p.scheduler.advance(player.FAILURE_DIALOG_POLL_SECONDS)
+
+    assert _builtins() == ['Dialog.Close(okdialog)']
+
+
+def test_the_failure_dialog_is_closed_once_and_the_watch_ends(monkeypatch):
+    _clear_builtins()
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    _failure_dialog_up(monkeypatch)
+
+    p.onPlayBackStopped()
+    p.scheduler.advance(player.FAILURE_DIALOG_WATCH_SECONDS)
+
+    assert _builtins() == ['Dialog.Close(okdialog)']
+    assert p.scheduler.live() == []
+
+
+def test_an_ok_dialog_raised_after_the_watch_window_is_left_alone(monkeypatch):
+    _clear_builtins()
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    _failure_dialog_gone(monkeypatch)
+    p.onPlayBackStopped()
+
+    for _ in range(int(player.FAILURE_DIALOG_WATCH_SECONDS / player.FAILURE_DIALOG_POLL_SECONDS) + 2):
+        p.scheduler.advance(player.FAILURE_DIALOG_POLL_SECONDS)
+    _failure_dialog_up(monkeypatch)  # e.g. another add-on's, later
+    p.scheduler.advance(10)
+
+    assert _builtins() == []
+
+
+def test_an_ok_dialog_with_another_heading_is_never_closed(monkeypatch):
+    _clear_builtins()
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    _failure_dialog_up(monkeypatch, heading='Some add-on: please confirm')
+
+    p.onPlayBackStopped()
+    p.scheduler.advance(player.FAILURE_DIALOG_WATCH_SECONDS)
+
+    assert _builtins() == []
+
+
+def test_an_ok_dialog_under_another_dialog_is_never_closed(monkeypatch):
+    import xbmc
+    _clear_builtins()
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    _failure_dialog_up(monkeypatch)
+    monkeypatch.setitem(xbmc._conditions, _OKDIALOG_TOPMOST, False)
+
+    p.onPlayBackStopped()
+    p.scheduler.advance(player.FAILURE_DIALOG_WATCH_SECONDS)
+
+    assert _builtins() == []
+
+
+def test_the_failure_dialog_is_left_alone_after_an_external_stop(monkeypatch):
+    _clear_builtins()
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    p.onPlayBackStarted()
+    p.onAVStarted()
+    _failure_dialog_up(monkeypatch)
+
+    p.onPlayBackStopped()  # JSON-RPC Player.Stop
+    p.scheduler.advance(player.FAILURE_DIALOG_WATCH_SECONDS)
+
+    assert target.events == ['av_started', 'external:stop']
+    assert _builtins() == []
+
+
+def test_the_failure_dialog_is_left_alone_with_no_session_attached(monkeypatch):
+    _clear_builtins()
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.detach(target)
+    p.play('http://edge.example/1.ts')
+    _failure_dialog_up(monkeypatch)
+
+    p.onPlayBackStopped()
+    p.scheduler.advance(player.FAILURE_DIALOG_WATCH_SECONDS)
+
+    assert _builtins() == []
+
+
+def test_the_failure_dialog_is_left_alone_when_another_addons_item_took_over(monkeypatch):
+    _clear_builtins()
+    p, target, kodi_stops = _deferring_player(monkeypatch, playing_file='plugin://plugin.video.other/play/1')
+    p.play('http://edge.example/1.ts')
+    _failure_dialog_up(monkeypatch)
+
+    p.onPlayBackStopped()
+    p.scheduler.advance(player.FAILURE_DIALOG_WATCH_SECONDS)
+
+    assert target.events == ['external:other_addon']
+    assert _builtins() == []
+
+
+def test_every_failed_reconnect_attempt_has_its_failure_dialog_closed(monkeypatch):
+    from kodimate import playback
+    _clear_builtins()
+    session, p, kodi_stops, playing, states = _session_on_real_player(monkeypatch)
+    session.start()
+    p.onAVStarted()
+    p.clock.value += 60
+    playing['value'] = False
+    p.onPlayBackEnded()  # Drop
+
+    for delay in playback.RECONNECT_DELAYS:
+        p.scheduler.advance(delay)
+        p.onPlayBackStarted()
+        p.clock.value += 10
+        _failure_dialog_up(monkeypatch)
+        p.onPlayBackStopped()
+        _failure_dialog_gone(monkeypatch)
+
+    assert session.state == 'failed'
+    assert _builtins() == ['Dialog.Close(okdialog)'] * len(playback.RECONNECT_DELAYS)

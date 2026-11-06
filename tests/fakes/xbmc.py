@@ -41,6 +41,17 @@ def getInfoLabel(label):
     return _info_labels.get(label, '')
 
 
+# Kodi's own strings (resource.language.en_gb) that Kodimate reads.
+_localized_strings = {
+    16026: 'Playback failed',
+    16027: 'One or more items failed to play. Check the log for more information about this message.',
+}
+
+
+def getLocalizedString(string_id):
+    return _localized_strings.get(string_id, '')
+
+
 def sleep(ms):
     pass
 

@@ -30,6 +30,10 @@ until the first of those callbacks or that deadline, and within
 MIN_REPLACE_TO_STOP_SECONDS of a replace (a play over Kodimate's still-open
 item) it waits for that too. A deferred stop that a newer `play()` overtakes
 is dropped: that play replaces the item instead.
+
+Kodi raises its own "Playback failed" OK dialog for every item whose open
+fails; after an open failure Kodimate handles itself, Kodimate closes that
+dialog (issue #82, see `_watch_failure_dialog`).
 """
 import threading
 import time
@@ -58,6 +62,13 @@ REQUESTED_STOP_GRACE_SECONDS = 10
 # after it, nor this soon after a replace.
 MIN_PLAY_TO_STOP_SECONDS = 3
 MIN_REPLACE_TO_STOP_SECONDS = 1
+
+# Issue #82 follow-up: after an open failure Kodimate handles, look for
+# Kodi's "Playback failed" OK dialog this long, every this often.
+FAILURE_DIALOG_WATCH_SECONDS = 3
+FAILURE_DIALOG_POLL_SECONDS = 0.25
+# Kodi's own strings: "Playback failed" / "One or more items failed to play".
+_KODI_STR_PLAYBACK_FAILED = 16026
 
 
 def _strip_pipe(path):
@@ -109,6 +120,8 @@ class KodimatePlayer(xbmc.Player):
         self._stop_deferred = False
         self._deferred_token = 0
         self._deferred_timer = None
+        # The current watch for Kodi's "Playback failed" dialog (#82).
+        self._dialog_watch_token = 0
         # Guards the bookkeeping above, shared by Kodi's callback thread and
         # the session's timer threads. Never held while calling into Kodi
         # or forwarding to the attached session.
@@ -346,6 +359,7 @@ class KodimatePlayer(xbmc.Player):
             session.on_external_stop('other_addon')
         elif opening:
             session.on_open_failed()
+            self._watch_failure_dialog()
         else:
             session.on_external_stop('stop')
 
@@ -365,6 +379,68 @@ class KodimatePlayer(xbmc.Player):
             session.on_external_stop('other_addon')
         else:
             session.on_ended()
+
+    # -- issue #82 follow-up: Kodi's own "Playback failed" dialog ------------
+
+    def _watch_failure_dialog(self):
+        """Close Kodi's "Playback failed" dialog raised by the open failure
+        Kodimate has just taken over.
+
+        Where it comes from (Kodi 21 and 22): an item VideoPlayer cannot open
+        (ffmpegdirect `OpenInputStream - error opening`) ends with m_error
+        set, so VideoPlayer calls CApplicationPlayerCallback::OnPlayBackError.
+        That posts GUI_MSG_PLAYBACK_ERROR, which the Application answers with
+        HELPERS::ShowOKDialogText(16026, 16027) -- "Playback failed / One or
+        more items failed to play" in DialogConfirm.xml (okdialog, 12002) --
+        and then OnPlayBackStopped, which is all Python ever hears. The
+        handler has no condition Kodimate can meet: no play() argument or
+        ListItem property suppresses it (Kodi 22 skips it only while the
+        slideshow is up). Left alone it sits over the recovered video, or
+        over Kodimate's Failed state, and takes the remote until OK.
+
+        So Kodimate closes it, but only when it is surely the dialog this
+        failure raised: only after an open failure Kodimate handles itself
+        (its own item, still opening, a session attached -- never after an
+        external stop, or when another add-on took the player), only for
+        FAILURE_DIALOG_WATCH_SECONDS after it (the dialog is normally up
+        before the stop reaches Python; the polling covers the reverse
+        order), only while okdialog is the topmost dialog -- so the heading
+        read below is its own -- and only when that heading is Kodi's
+        "Playback failed" (an unreadable heading is trusted to the timing).
+        At most one close per failure. A dialog another add-on or the user
+        opens is never closed."""
+        with self._state_lock:
+            self._dialog_watch_token += 1
+            token = self._dialog_watch_token
+            deadline = self.clock() + FAILURE_DIALOG_WATCH_SECONDS
+        self._check_failure_dialog(token, deadline)
+
+    def _check_failure_dialog(self, token, deadline):
+        with self._state_lock:
+            if token != self._dialog_watch_token:
+                return
+        if self._failure_dialog_up():
+            xbmc.executebuiltin('Dialog.Close(okdialog)')
+            log.log("Playback: closed Kodi's \"Playback failed\" dialog after an open failure Kodimate is handling")
+            return
+        if self.clock() + FAILURE_DIALOG_POLL_SECONDS > deadline + 1e-9:
+            return
+        self.scheduler(FAILURE_DIALOG_POLL_SECONDS,
+                       lambda: self._check_failure_dialog(token, deadline))
+
+    @staticmethod
+    def _failure_dialog_up():
+        try:
+            if not (xbmc.getCondVisibility('Window.IsActive(okdialog)')
+                    and xbmc.getCondVisibility('Window.IsDialogTopmost(okdialog)')):
+                return False
+            # Control.GetLabel resolves against the topmost modal dialog:
+            # okdialog's heading (control 1), as checked above.
+            heading = xbmc.getInfoLabel('Control.GetLabel(1)')
+            expected = xbmc.getLocalizedString(_KODI_STR_PLAYBACK_FAILED)
+        except Exception:
+            return False
+        return not heading or not expected or heading == expected
 
 
 _player = None
