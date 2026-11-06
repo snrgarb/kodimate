@@ -443,7 +443,7 @@ class PlaybackWindow(xbmcgui.WindowXML):
                 if self._pending_stop_wait is not None:
                     # ffmpegdirect: the callback alone is not enough, the
                     # stop wait opens the next stream (ADR 0007).
-                    self._pending_stop_wait['callback'] = True
+                    self._pending_stop_wait.confirm()
                     return
                 self._run_pending_transition('callback')
                 return
@@ -554,55 +554,31 @@ class PlaybackWindow(xbmcgui.WindowXML):
 
     def _begin_pending_stop_wait(self):
         self._cancel_pending_transition_fallback()
-        wait = {'since': self.clock(), 'callback': False}
-        self._pending_stop_wait = wait
-        self._pending_transition_fallback_timer = self.scheduler(
-            playback.STOP_POLL_SECONDS, lambda: self._pending_stop_poll(wait)
+        self._cancel_pending_stop_wait()
+        self._pending_stop_wait = playback.StopWait(
+            self.player, self.scheduler, self.clock, self._lock,
+            on_gone=lambda: self._run_pending_transition('stopped'),
+            on_stuck=self._on_pending_stop_stuck,
+            logger=log, label='Playback session replace',
         )
+        self._pending_stop_wait.start()
 
-    def _player_is_playing(self):
-        try:
-            return bool(self.player.isPlaying())
-        except Exception:
-            return False
+    def _on_pending_stop_stuck(self):
+        self._cancel_pending_transition()
+        # ADR 0007: Failed (Unavailable), not Stopped -- Stopped is
+        # reserved for external stops (CONTEXT.md).
+        self._on_state('failed', 'unavailable')
 
-    def _pending_stop_poll(self, wait):
-        playing = self._player_is_playing()
-        with self._lock:
-            if self._pending_stop_wait is not wait or self._pending_transition is None:
-                return
-            elapsed = self.clock() - wait['since']
-            if not playing and (wait['callback'] or elapsed >= playback.STOP_CALLBACK_WAIT_SECONDS):
-                log.log('Playback session replace: outgoing stream gone after {0:.1f}s (callback={1}); '
-                        'opening next in {2}s'.format(elapsed, 'yes' if wait['callback'] else 'no',
-                                                      playback.STOP_SETTLE_SECONDS))
-                self._pending_transition_fallback_timer = self.scheduler(
-                    playback.STOP_SETTLE_SECONDS, lambda: self._pending_stop_settled(wait)
-                )
-                return
-            if elapsed >= playback.STOP_WAIT_LIMIT_SECONDS:
-                log.log('Playback session replace: outgoing stream still busy after {0:.1f}s; '
-                        'not opening a new stream over it'.format(elapsed))
-                self._cancel_pending_transition()
-                # ADR 0007: Failed (Unavailable), not Stopped -- Stopped is
-                # reserved for external stops (CONTEXT.md).
-                self._on_state('failed', 'unavailable')
-                return
-            self._pending_transition_fallback_timer = self.scheduler(
-                playback.STOP_POLL_SECONDS, lambda: self._pending_stop_poll(wait)
-            )
-
-    def _pending_stop_settled(self, wait):
-        with self._lock:
-            if self._pending_stop_wait is not wait or self._pending_transition is None:
-                return
-            self._run_pending_transition('stopped')
+    def _cancel_pending_stop_wait(self):
+        if self._pending_stop_wait is not None:
+            self._pending_stop_wait.cancel()
+            self._pending_stop_wait = None
 
     def _run_pending_transition(self, source):
         log.debug('Playback pending transition running (source={0})'.format(source))
         prepare = self._pending_transition
         self._pending_transition = None
-        self._pending_stop_wait = None
+        self._cancel_pending_stop_wait()
         self._cancel_pending_transition_fallback()
         if prepare is None:
             return
@@ -622,7 +598,7 @@ class PlaybackWindow(xbmcgui.WindowXML):
 
     def _cancel_pending_transition(self):
         self._pending_transition = None
-        self._pending_stop_wait = None
+        self._cancel_pending_stop_wait()
         self._cancel_pending_transition_fallback()
 
     def _reset_transient_playback_state(self):

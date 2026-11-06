@@ -1691,3 +1691,85 @@ def test_foreign_playback_during_stall_wait_ends_the_session():
 
     assert state.calls[-1] == ('stopped', None)
     assert len(player.plays) == 1
+
+
+# -- StopWait: the one shared "wait until a stopped stream is fully gone"
+# helper (ADR 0007), used by the session and the window ------------------------
+
+def _stop_wait(busy=False):
+    import threading
+    player = FakePlayer()
+    player.playing = busy
+    scheduler, clock, logger = FakeScheduler(), FakeClock(), FakeLogger()
+    events = []
+    wait = playback.StopWait(
+        player, scheduler, clock, threading.RLock(),
+        on_gone=lambda: events.append('gone'),
+        on_stuck=lambda: events.append('stuck'),
+        logger=logger, label='Test',
+    )
+    return wait, player, scheduler, clock, events
+
+
+def _tick(scheduler, clock, seconds):
+    for _ in range(int(seconds)):
+        clock.advance(1)
+        scheduler.advance(1)
+
+
+def test_stop_wait_runs_on_gone_after_idle_callback_and_settle():
+    wait, player, scheduler, clock, events = _stop_wait()
+    wait.start()
+    wait.confirm()
+
+    _tick(scheduler, clock, playback.STOP_POLL_SECONDS)
+    assert events == []  # settling
+    _tick(scheduler, clock, playback.STOP_SETTLE_SECONDS)
+
+    assert events == ['gone']
+    assert not wait.active
+
+
+def test_stop_wait_without_a_callback_carries_on_after_the_callback_wait():
+    wait, player, scheduler, clock, events = _stop_wait()
+    wait.start()
+
+    _tick(scheduler, clock, playback.STOP_CALLBACK_WAIT_SECONDS - 1)
+    assert events == []
+    _tick(scheduler, clock, 1 + playback.STOP_POLL_SECONDS + playback.STOP_SETTLE_SECONDS)
+
+    assert events == ['gone']
+
+
+def test_stop_wait_never_opens_while_the_player_is_busy_and_reports_stuck_at_the_limit():
+    wait, player, scheduler, clock, events = _stop_wait(busy=True)
+    wait.start()
+    wait.confirm()
+
+    _tick(scheduler, clock, playback.STOP_WAIT_LIMIT_SECONDS + playback.STOP_POLL_SECONDS)
+
+    assert events == ['stuck']
+    assert not wait.active
+
+
+def test_cancelled_stop_wait_never_calls_back():
+    wait, player, scheduler, clock, events = _stop_wait()
+    wait.start()
+    wait.confirm()
+    _tick(scheduler, clock, playback.STOP_POLL_SECONDS)
+
+    wait.cancel()
+    _tick(scheduler, clock, 2 * playback.STOP_SETTLE_SECONDS)
+
+    assert events == []
+    assert not wait.active
+
+
+def test_stop_wait_reports_whether_the_callback_arrived():
+    wait, player, scheduler, clock, events = _stop_wait()
+    wait.start()
+    assert wait.active and not wait.callback_seen
+
+    wait.confirm()
+
+    assert wait.callback_seen

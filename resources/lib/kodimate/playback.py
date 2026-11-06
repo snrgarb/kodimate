@@ -37,7 +37,8 @@ STALL_TIMEOUT_SECONDS = 20
 STALL_POLL_SECONDS = 2
 STALL_PROGRESS_SECONDS = 1.0
 
-# Replacing a stream the session itself stopped (a stall, a start timeout):
+# Replacing a stream Kodimate itself stopped (StopWait: a stall, a start
+# timeout, the window replacing an ffmpegdirect session):
 # never open the next stream until the old one is fully gone (ADR 0007,
 # issue #80). Poll isPlaying() every STOP_POLL_SECONDS; the stream is gone
 # once the player is idle and its stop callback has arrived (or
@@ -183,6 +184,96 @@ def timer_scheduler(delay_seconds, fn):
     return _TimerHandle(timer)
 
 
+class StopWait(object):
+    """Wait until a stream that was just stopped is fully gone before
+    anything opens the next one (ADR 0007, issue #80).
+
+    The caller stops the player itself, then calls `start()`. Every
+    STOP_POLL_SECONDS the wait asks `player.isPlaying()` (outside `lock`);
+    the stream is gone once the player is idle and its stop/end/error
+    callback has arrived (`confirm()`), or STOP_CALLBACK_WAIT_SECONDS passed
+    without one. After a further STOP_SETTLE_SECONDS it calls `on_gone()`.
+    If the player is still busy after STOP_WAIT_LIMIT_SECONDS it calls
+    `on_stuck()` instead. Both run with `lock` held (the owner's lock, which
+    also guards `confirm()`/`cancel()`), never after `cancel()`.
+
+    Shared by PlaybackSession (a stall, a start timeout) and PlaybackWindow
+    (replacing an inputstream.ffmpegdirect session), so the sequence and its
+    timings live in one place."""
+
+    def __init__(self, player, scheduler, clock, lock, on_gone, on_stuck, logger=None,
+                 label='Playback'):
+        self._player = player
+        self._scheduler = scheduler
+        self._clock = clock
+        self._lock = lock
+        self._on_gone = on_gone
+        self._on_stuck = on_stuck
+        self._logger = logger if logger is not None else log_module
+        self._label = label
+        self._since = None
+        self._timer = None
+        self.active = False
+        self.callback_seen = False
+
+    def start(self):
+        self._since = self._clock()
+        self.active = True
+        self._schedule(STOP_POLL_SECONDS, self._poll)
+
+    def confirm(self):
+        """The stopped stream's own stop/end/error callback arrived."""
+        self.callback_seen = True
+
+    def cancel(self):
+        self.active = False
+        if self._timer is not None:
+            self._timer.cancel()
+            self._timer = None
+
+    def _schedule(self, delay, fn):
+        self._timer = self._scheduler(delay, fn)
+
+    def _player_is_playing(self):
+        try:
+            return bool(self._player.isPlaying())
+        except Exception:
+            return False
+
+    def _poll(self):
+        playing = self._player_is_playing()  # Kodi call, lock not held
+        with self._lock:
+            if not self.active:
+                return
+            elapsed = self._clock() - self._since
+            if not playing and (self.callback_seen or elapsed >= STOP_CALLBACK_WAIT_SECONDS):
+                self._logger.log(
+                    '{0}: stopped stream gone after {1:.1f}s (callback={2}); '
+                    'opening next in {3}s'.format(
+                        self._label, elapsed, 'yes' if self.callback_seen else 'no',
+                        STOP_SETTLE_SECONDS,
+                    )
+                )
+                self._schedule(STOP_SETTLE_SECONDS, self._settled)
+                return
+            if elapsed >= STOP_WAIT_LIMIT_SECONDS:
+                self._logger.log(
+                    '{0}: stopped stream still busy after {1:.1f}s; '
+                    'not opening a new stream over it'.format(self._label, elapsed)
+                )
+                self.cancel()
+                self._on_stuck()
+                return
+            self._schedule(STOP_POLL_SECONDS, self._poll)
+
+    def _settled(self):
+        with self._lock:
+            if not self.active:
+                return
+            self.cancel()
+            self._on_gone()
+
+
 def _classify(probe_status, kind):
     if probe_status in (401, 403):
         return 'login_rejected'
@@ -250,8 +341,6 @@ class PlaybackSession(object):
         self._stall_ref_position = None
         self._stall_ref_clock = None
         self._stop_wait = None
-        self._stop_wait_token = 0
-        self._stop_wait_timer = None
 
     @property
     def uses_inputstream(self):
@@ -317,8 +406,8 @@ class PlaybackSession(object):
         Drop and never a start failure (issue #77)."""
         with self._lock:
             if self._alive and self._stop_wait is not None:
-                # The answer _stop_wait_poll waits for (ADR 0007).
-                self._stop_wait['callback'] = True
+                # The answer the StopWait waits for (ADR 0007).
+                self._stop_wait.confirm()
                 self.logger.debug('Playback callback: onPlayBackStopped (requested by Kodimate), stop confirmed')
                 return
             self.logger.debug('Playback callback: onPlayBackStopped (requested by Kodimate), ignored')
@@ -334,13 +423,13 @@ class PlaybackSession(object):
             if not self._alive:
                 return
             wait = self._stop_wait
-            if cause == 'stop' and wait is not None and not wait['callback']:
+            if cause == 'stop' and wait is not None and not wait.callback_seen:
                 # Kodi sends one onPlayBackStopped per item. While Kodimate
                 # waits out a stream it stopped itself (ADR 0007), the first
                 # one is that stream's teardown even if it came too late for
                 # KodimatePlayer to count it as requested. Any stop after
                 # that is a real external stop and ends the session.
-                wait['callback'] = True
+                wait.confirm()
                 self.logger.debug('Playback external stop during stop wait: taken as stop confirmed')
                 return
             self._cancel_start_timer()
@@ -371,9 +460,9 @@ class PlaybackSession(object):
             return
         if self._stop_wait is not None:
             # The stream this session stopped itself (stall, start timeout)
-            # reporting its own teardown: what _stop_wait_poll waits for,
-            # not a failure of anything.
-            self._stop_wait['callback'] = True
+            # reporting its own teardown: what the StopWait waits for, not a
+            # failure of anything.
+            self._stop_wait.confirm()
             self.logger.debug('Playback stop confirmed by callback')
             return
         if self._between_attempts():
@@ -576,68 +665,27 @@ class PlaybackSession(object):
 
     def _stop_then(self, then):
         """Stop the player and run `then` (with the lock held) only once the
-        stopped stream is fully gone: isPlaying() false, plus its
-        onPlayBackStopped (or STOP_CALLBACK_WAIT_SECONDS without one), plus
-        STOP_SETTLE_SECONDS. Stop-then-immediately-open on a stalled or
-        still-opening inputstream.ffmpegdirect stream crashed Kodi (#80).
-        Until then every player callback is consumed as that stream's own
-        teardown."""
+        stopped stream is fully gone (`StopWait`). Stop-then-immediately-open
+        on a stalled or still-opening inputstream.ffmpegdirect stream crashed
+        Kodi (#80). Until then every player callback is consumed as that
+        stream's own teardown."""
         self._cancel_stop_wait()
-        token = self._stop_wait_token
-        self._stop_wait = {'since': self.clock(), 'callback': False, 'then': then}
+
+        def gone():
+            self._stop_wait = None
+            then()
+        self._stop_wait = StopWait(
+            self.player, self.scheduler, self.clock, self._lock,
+            on_gone=gone, on_stuck=lambda: self._fail('unavailable'),
+            logger=self.logger, label='Playback',
+        )
         self.player.stop()
-        self._stop_wait_timer = self.scheduler(STOP_POLL_SECONDS, lambda: self._stop_wait_poll(token))
+        self._stop_wait.start()
 
     def _cancel_stop_wait(self):
-        self._stop_wait_token += 1
-        self._stop_wait = None
-        if self._stop_wait_timer is not None:
-            self._stop_wait_timer.cancel()
-            self._stop_wait_timer = None
-
-    def _player_is_playing(self):
-        try:
-            return bool(self.player.isPlaying())
-        except Exception:
-            return False
-
-    def _stop_wait_poll(self, token):
-        playing = self._player_is_playing()  # Kodi call, lock not held
-        with self._lock:
-            wait = self._stop_wait
-            if token != self._stop_wait_token or wait is None or not self._alive:
-                return
-            elapsed = self.clock() - wait['since']
-            if not playing and (wait['callback'] or elapsed >= STOP_CALLBACK_WAIT_SECONDS):
-                self.logger.log(
-                    'Playback stopped stream gone after {0:.1f}s (callback={1}); '
-                    'opening next in {2}s'.format(
-                        elapsed, 'yes' if wait['callback'] else 'no', STOP_SETTLE_SECONDS
-                    )
-                )
-                self._stop_wait_timer = self.scheduler(
-                    STOP_SETTLE_SECONDS, lambda: self._stop_wait_settled(token)
-                )
-                return
-            if elapsed >= STOP_WAIT_LIMIT_SECONDS:
-                self.logger.log(
-                    'Playback stopped stream still busy after {0:.1f}s; '
-                    'not opening a new stream over it'.format(elapsed)
-                )
-                self._fail('unavailable')
-                return
-            self._stop_wait_timer = self.scheduler(
-                STOP_POLL_SECONDS, lambda: self._stop_wait_poll(token)
-            )
-
-    def _stop_wait_settled(self, token):
-        with self._lock:
-            wait = self._stop_wait
-            if token != self._stop_wait_token or wait is None or not self._alive:
-                return
+        if self._stop_wait is not None:
+            self._stop_wait.cancel()
             self._stop_wait = None
-            self._stop_wait_timer = None
-            wait['then']()
 
     def _fail(self, reason):
         self._cancel_start_timer()
