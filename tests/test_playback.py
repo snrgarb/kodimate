@@ -155,7 +155,7 @@ class RecordingResolver(object):
         return url
 
 
-def _session(snapshot, probe_results=None, persist=None, resolver=None):
+def _session(snapshot, probe_results=None, persist=None, resolver=None, **session_kwargs):
     player = FakePlayer()
     scheduler = FakeScheduler()
     clock = FakeClock()
@@ -163,7 +163,7 @@ def _session(snapshot, probe_results=None, persist=None, resolver=None):
     logger = FakeLogger()
     state = StateRecorder()
     persist = persist if persist is not None else RecordingPersist()
-    kwargs = {}
+    kwargs = dict(session_kwargs)
     if resolver is not None:
         kwargs['resolver'] = resolver
     session = playback.PlaybackSession(
@@ -187,7 +187,8 @@ def _catchup_m3u_snapshot(**overrides):
     return _m3u_snapshot(**overrides)
 
 
-def _catchup_session(snapshot, catchup, probe_results=None, persist_catchup=None, resolver=None):
+def _catchup_session(snapshot, catchup, probe_results=None, persist_catchup=None, resolver=None,
+                     **session_kwargs):
     player = FakePlayer()
     scheduler = FakeScheduler()
     clock = FakeClock()
@@ -196,7 +197,7 @@ def _catchup_session(snapshot, catchup, probe_results=None, persist_catchup=None
     state = StateRecorder()
     persist_learned = RecordingPersist()
     persist_catchup = persist_catchup if persist_catchup is not None else RecordingPersist()
-    kwargs = {}
+    kwargs = dict(session_kwargs)
     if resolver is not None:
         kwargs['resolver'] = resolver
     session = playback.PlaybackSession(
@@ -809,12 +810,13 @@ _TIMESHIFT_PROPERTIES = {
     'inputstream': 'inputstream.ffmpegdirect',
     'inputstream.ffmpegdirect.stream_mode': 'timeshift',
     'inputstream.ffmpegdirect.is_realtime_stream': 'true',
+    'inputstream.ffmpegdirect.open_mode': 'ffmpeg',
 }
 
 
 def test_live_xtream_ts_attempt_sets_timeshift_properties_and_mime():
     session, player, scheduler, clock, probe, logger, state, persist = _session(
-        _xtream_snapshot(allowed_output_formats=['ts']),
+        _xtream_snapshot(allowed_output_formats=['ts']), live_timeshift=True,
     )
 
     session.start()
@@ -825,7 +827,7 @@ def test_live_xtream_ts_attempt_sets_timeshift_properties_and_mime():
 
 def test_live_xtream_m3u8_attempt_sets_timeshift_properties_and_hls_mime():
     session, player, scheduler, clock, probe, logger, state, persist = _session(
-        _xtream_snapshot(stream_format='m3u8'),
+        _xtream_snapshot(stream_format='m3u8'), live_timeshift=True,
     )
 
     session.start()
@@ -838,7 +840,7 @@ def test_live_xtream_m3u8_attempt_sets_timeshift_properties_and_hls_mime():
 
 def test_live_xtream_attempt2_fallback_also_carries_timeshift_properties():
     session, player, scheduler, clock, probe, logger, state, persist = _session(
-        _xtream_snapshot(), probe_results=[404],
+        _xtream_snapshot(), probe_results=[404], live_timeshift=True,
     )
     session.start()
 
@@ -853,7 +855,7 @@ def test_live_xtream_attempt2_fallback_also_carries_timeshift_properties():
 
 def test_live_m3u_attempt_sets_timeshift_properties():
     session, player, scheduler, clock, probe, logger, state, persist = _session(
-        _m3u_snapshot(stream_url='http://host/live/u/p/42.ts'),
+        _m3u_snapshot(stream_url='http://host/live/u/p/42.ts'), live_timeshift=True,
     )
 
     session.start()
@@ -864,7 +866,7 @@ def test_live_m3u_attempt_sets_timeshift_properties():
 
 def test_live_reconnect_attempt_carries_timeshift_properties():
     session, player, scheduler, clock, probe, logger, state, persist = _session(
-        _m3u_snapshot(stream_url='http://host/live/u/p/42.ts'),
+        _m3u_snapshot(stream_url='http://host/live/u/p/42.ts'), live_timeshift=True,
     )
     session.start()
     session.on_av_started()
@@ -877,10 +879,48 @@ def test_live_reconnect_attempt_carries_timeshift_properties():
     assert player.properties[1] == _TIMESHIFT_PROPERTIES
 
 
+def test_live_attempt_plays_natively_by_default():
+    session, player, scheduler, clock, probe, logger, state, persist = _session(
+        _xtream_snapshot(allowed_output_formats=['ts']),
+    )
+
+    session.start()
+
+    assert player.mime_types[0] == 'video/mp2t'
+    assert player.properties[0] == {}
+
+
+def test_live_native_m3u8_attempt_has_hls_mime_and_no_inputstream_properties():
+    session, player, scheduler, clock, probe, logger, state, persist = _session(
+        _xtream_snapshot(stream_format='m3u8'),
+    )
+
+    session.start()
+
+    assert player.mime_types[0] == 'application/x-mpegURL'
+    assert player.properties[0] == {}
+
+
+def test_live_native_reconnect_attempt_stays_native():
+    session, player, scheduler, clock, probe, logger, state, persist = _session(
+        _m3u_snapshot(stream_url='http://host/live/u/p/42.ts'),
+    )
+    session.start()
+    session.on_av_started()
+    clock.advance(10)
+
+    session.on_stopped()
+    scheduler.advance(0)
+
+    assert len(player.plays) == 2
+    assert player.properties[1] == {}
+
+
 _CATCHUP_PROPERTIES = {
     'inputstream': 'inputstream.ffmpegdirect',
     'inputstream.ffmpegdirect.stream_mode': 'catchup',
     'inputstream.ffmpegdirect.is_realtime_stream': 'true',
+    'inputstream.ffmpegdirect.open_mode': 'ffmpeg',
 }
 
 
@@ -1106,3 +1146,14 @@ def test_catchup_attempt_calls_resolver():
 
     assert len(resolver.calls) == 1
     assert resolver.calls[0][0] == player.plays[0][0]  # default resolver: unchanged
+
+
+def test_catchup_without_inputstream_plays_catchup_url_natively():
+    catchup = {'start': 1000, 'end': 4600, 'now': 1500, 'offset': 0}
+    session, player, scheduler, clock, probe, logger, state, persist_learned, persist_catchup = \
+        _catchup_session(_catchup_xtream_snapshot(), catchup, catchup_inputstream=False)
+
+    session.start()
+
+    assert '/timeshift/' in player.plays[0][0]
+    assert player.properties[0] == {}

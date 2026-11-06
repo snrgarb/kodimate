@@ -260,6 +260,24 @@ class PlaybackWindow(xbmcgui.WindowXML):
         return value if value else default
 
     @staticmethod
+    def _addon_setting_bool(key):
+        try:
+            return bool(xbmcaddon.Addon().getSettingBool(key))
+        except Exception:
+            return False
+
+    @staticmethod
+    def _ffmpegdirect_enabled():
+        """inputstream.ffmpegdirect is an optional dependency (addon.xml):
+        installed and enabled, or every Attempt plays natively."""
+        try:
+            return bool(xbmc.getCondVisibility(
+                'System.AddonIsEnabled({0})'.format(playback.FFMPEGDIRECT_ID)
+            ))
+        except Exception:
+            return False
+
+    @staticmethod
     def _addon_setting_number(key, default):
         try:
             value = xbmcaddon.Addon().getSettingNumber(key)
@@ -306,10 +324,13 @@ class PlaybackWindow(xbmcgui.WindowXML):
         self._show_bar(arm_hide=False)
         if not self._list_open:
             self.setFocusId(SEEK_ROW_ID)
+        ffmpegdirect = self._ffmpegdirect_enabled()
         self.session = playback.PlaybackSession(
             self.snapshot, self.player, self.probe, self.scheduler, self.clock,
             self.persist_learned_form, self._on_state,
             catchup=self.catchup, persist_catchup_form=self.persist_catchup_form,
+            live_timeshift=ffmpegdirect and self._addon_setting_bool('live_timeshift'),
+            catchup_inputstream=ffmpegdirect,
         )
         self.player.attach(self)
         self.session.start()

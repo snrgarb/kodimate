@@ -222,6 +222,30 @@ def test_onInit_starts_connecting(tmp_path):
     assert len(window.player.plays) == 1
 
 
+_FFMPEGDIRECT_ENABLED = 'System.AddonIsEnabled(inputstream.ffmpegdirect)'
+
+
+@pytest.mark.parametrize('installed, setting, timeshift, catchup_inputstream', [
+    (False, False, False, False),
+    (False, True, False, False),
+    (True, False, False, True),
+    (True, True, True, True),
+])
+def test_session_uses_ffmpegdirect_only_when_enabled(
+        tmp_path, monkeypatch, installed, setting, timeshift, catchup_inputstream):
+    import xbmcaddon
+    monkeypatch.setitem(xbmc._conditions, _FFMPEGDIRECT_ENABLED, installed)
+    monkeypatch.setitem(xbmcaddon._settings, 'live_timeshift', setting)
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+
+    window.onInit()
+
+    assert window.session.live_timeshift is timeshift
+    assert window.session.catchup_inputstream is catchup_inputstream
+
+
 def test_playing_clears_status_text(tmp_path):
     conn = _conn(tmp_path)
     _, snapshot = _setup_channel(conn)

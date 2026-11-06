@@ -583,3 +583,11 @@ msgstr ""
 msgctxt "#32142"
 msgid "Select"
 msgstr ""
+
+msgctxt "#32143"
+msgid "Timeshift live TV (pause and rewind)"
+msgstr ""
+
+msgctxt "#32144"
+msgid "Plays live channels through inputstream.ffmpegdirect, which buffers them to disk. Needs inputstream.ffmpegdirect installed. Off: Kodi's own player, no rewind."
+msgstr ""

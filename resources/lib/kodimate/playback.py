@@ -107,22 +107,43 @@ def _apply_manifest_mime(url, properties):
     return None
 
 
+# FFmpeg's own network I/O, not Kodi's cURL (ffmpegdirect's default for
+# http). With the cURL path, ffmpegdirect 21.3.8 on LibreELEC 12.2 hangs or
+# crashes Kodi (SIGSEGV) on live MPEG-TS streams that redirect to a long
+# tokenised URL; the FFmpeg path plays them. Pipe-suffix headers still apply:
+# ffmpegdirect maps them to FFmpeg http options (user_agent, cookies, headers).
+_OPEN_MODE = 'ffmpeg'
+
 _TIMESHIFT_PROPERTIES = {
     'inputstream': 'inputstream.ffmpegdirect',
     'inputstream.ffmpegdirect.stream_mode': 'timeshift',
     'inputstream.ffmpegdirect.is_realtime_stream': 'true',
+    'inputstream.ffmpegdirect.open_mode': _OPEN_MODE,
 }
 
 _CATCHUP_PROPERTIES = {
     'inputstream': 'inputstream.ffmpegdirect',
     'inputstream.ffmpegdirect.stream_mode': 'catchup',
     'inputstream.ffmpegdirect.is_realtime_stream': 'true',
+    'inputstream.ffmpegdirect.open_mode': _OPEN_MODE,
 }
 
 
-def _live_mime_and_properties(url):
-    """Every live Attempt hands off to inputstream.ffmpegdirect in timeshift
-    mode (issue #73) so pause/resume is native."""
+FFMPEGDIRECT_ID = 'inputstream.ffmpegdirect'
+
+
+def _native_mime_and_properties(url):
+    """Kodi's own player (no inputstream addon): only the MIME type, so
+    Kodi skips its content lookup and demuxes TS/HLS with its core FFmpeg."""
+    return _apply_manifest_mime(url, {}), {}
+
+
+def _live_mime_and_properties(url, timeshift):
+    """A live Attempt plays natively by default (ADR 0006, amended
+    2026-11-06). With `timeshift` it hands off to inputstream.ffmpegdirect
+    in timeshift mode (issue #73) for pause/rewind inside a disk buffer."""
+    if not timeshift:
+        return _native_mime_and_properties(url)
     properties = dict(_TIMESHIFT_PROPERTIES)
     return _apply_manifest_mime(url, properties), properties
 
@@ -157,7 +178,7 @@ class PlaybackSession(object):
     def __init__(self, snapshot, player, probe, scheduler, clock,
                  persist_learned_form, on_state, logger=None,
                  catchup=None, persist_catchup_form=None, resolver=None,
-                 host_offset=None):
+                 host_offset=None, live_timeshift=False, catchup_inputstream=True):
         self.snapshot = snapshot
         self.player = player
         self.probe = probe
@@ -169,6 +190,13 @@ class PlaybackSession(object):
         self.on_state = on_state
         self.logger = logger if logger is not None else log_module
         self.catchup = catchup
+        # live_timeshift: live Attempts use ffmpegdirect's timeshift mode
+        # instead of Kodi's own player. catchup_inputstream: Catch-up
+        # Attempts use ffmpegdirect's catchup mode; without it (addon not
+        # installed) the Catch-up URL plays natively from its start/offset
+        # and seeking inside it is only what Kodi's player can do itself.
+        self.live_timeshift = bool(live_timeshift)
+        self.catchup_inputstream = bool(catchup_inputstream)
         self.persist_catchup_form = persist_catchup_form
         self._catchup_offset_seconds = int(catchup.get('offset', 0)) if catchup is not None else 0
         self._explicit_catchup_form = (
@@ -397,7 +425,9 @@ class PlaybackSession(object):
                 'Playback redirect resolved for attempt {0}'.format(attempt_number)
             )
         if self.catchup is None:
-            mime_type, properties = _live_mime_and_properties(self._current_url)
+            mime_type, properties = _live_mime_and_properties(self._current_url, self.live_timeshift)
+        elif not self.catchup_inputstream:
+            mime_type, properties = _native_mime_and_properties(self._current_url)
         else:
             mime_type, properties = self._catchup_mime_and_properties(self._form)
         self.player.play(play_url, self._current_headers, mime_type=mime_type, properties=properties)

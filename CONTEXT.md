@@ -101,7 +101,7 @@ _Avoid_: Archive, timeshift (except Provider-side terminology and the Timeshift 
 The number of days back a Channel supports Catch-up. Set per-Channel; if absent, falls back to the Provider's default. An Xtream Provider's `tv_archive=0` means no Catch-up regardless of any duration value. A Channel value always beats the Provider default. There is no user-configurable cap.
 
 **Timeshift buffer**:
-`inputstream.ffmpegdirect`'s local disk buffer of a live Playback Session, giving it native pause/rewind/jump-to-live. The native span of Behind live. Wiped at Kodi start; its size cap is set in ffmpegdirect's own settings, not Kodimate's.
+`inputstream.ffmpegdirect`'s local disk buffer of a live Playback Session, giving it native pause/rewind/jump-to-live. The native span of Behind live. Only present when the user turns on the timeshift setting and ffmpegdirect is enabled; otherwise a live session plays in Kodi's own player and has no Timeshift buffer (ADR 0006, amended 2026-11-06). Wiped at Kodi start; its size cap is set in ffmpegdirect's own settings, not Kodimate's.
 _Avoid_: cache, DVR buffer
 
 **Behind live**:

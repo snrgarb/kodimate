@@ -67,6 +67,11 @@
                     </constraints>
                     <control type="list" format="string"/>
                 </setting>
+                <setting id="live_timeshift" type="boolean" label="32143" help="32144">
+                    <level>0</level>
+                    <default>false</default>
+                    <control type="toggle"/>
+                </setting>
                 <setting id="number_commit_delay" type="number" label="32092">
                     <level>0</level>
                     <default>1.5</default>

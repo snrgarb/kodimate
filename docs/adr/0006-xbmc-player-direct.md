@@ -29,3 +29,12 @@ Accepted trade-offs:
 - The buffer costs roughly 130 MB/min at 1080p; the user-configurable size cap lives in ffmpegdirect's own settings, not Kodimate's.
 
 This supersedes the "Considered Options" rejection of `inputstream.ffmpegdirect` and the "Consequences" paragraph above about rebuilding a Catch-up URL beyond the buffer: seeking inside a Catch-up programme is now addon-driven via ffmpegdirect's catchup mode, not a Kodimate URL rebuild.
+
+## Amended 2026-11-06
+
+`inputstream.ffmpegdirect` is now an optional dependency (`optional="true"` in `addon.xml`), and live sessions play natively by default: a plain TS/HLS URL in Kodi's own player, as in the original decision.
+
+- Live: ffmpegdirect's timeshift mode only when the user turns on the "Timeshift live TV" setting and the addon is installed and enabled (`System.AddonIsEnabled`). Without it, pause holds Kodi's own cache only, and a seek back past the live edge rebuilds a Catch-up session at the target (the original rebuild path; with no Catch-up Window it is clamped).
+- Catch-up: ffmpegdirect's catchup mode whenever the addon is enabled, as before. Without it, the Catch-up URL plays natively from its start/offset, and seeking inside it is only what Kodi's player can do on that stream.
+
+Why: ffmpegdirect is the larger failure surface. On LibreELEC 12.2 it hung or crashed Kodi on a provider's live TS stream that Kodi's own player has no trouble with, and it is not packaged on every Kodi build (e.g. self-built Kodi 22). Live TV should work with Kodi alone; timeshift is opt-in.

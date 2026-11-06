@@ -5,7 +5,7 @@
        provider-name="snrgarb">
     <requires>
         <import addon="xbmc.python" version="3.0.0"/>
-        <import addon="inputstream.ffmpegdirect" version="21.3.8"/>
+        <import addon="inputstream.ffmpegdirect" version="21.3.8" optional="true"/>
     </requires>
     <extension point="xbmc.python.script" library="default.py">
         <provides>video</provides>
