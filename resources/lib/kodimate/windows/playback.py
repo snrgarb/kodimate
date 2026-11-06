@@ -355,13 +355,13 @@ class PlaybackWindow(xbmcgui.WindowXML):
 
     def _stall_paused(self):
         """Paused by the user (never a stall): our own pause, or Kodi's
-        Player.Paused when it is not merely caching (a stalled stream sits
-        in Player.Caching)."""
+        Player.Paused. A pause wins even when Kodi also reports
+        Player.Caching; only caching with no pause and no progress is a
+        stall (the session's watchdog measures the progress)."""
         if self._paused:
             return True
         try:
-            return (bool(xbmc.getCondVisibility('Player.Paused'))
-                    and not xbmc.getCondVisibility('Player.Caching'))
+            return bool(xbmc.getCondVisibility('Player.Paused'))
         except Exception:
             return False
 

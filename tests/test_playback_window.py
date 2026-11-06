@@ -3149,7 +3149,24 @@ def test_user_pause_in_the_window_is_not_a_stall(tmp_path):
     assert window.player.stop_calls == 0
 
 
-def test_kodi_caching_is_not_a_user_pause(tmp_path):
+def test_kodi_caching_without_a_pause_is_a_stall(tmp_path):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    window.player.time = 15
+    xbmc.set_condition('Player.Paused', False)
+    xbmc.set_condition('Player.Caching', True)
+
+    _run_frozen(window, _stall_seconds())
+
+    assert window.session.state == 'reconnecting'
+
+
+def test_a_pause_kodi_reports_wins_over_caching(tmp_path):
+    # Paused by the user (e.g. Kodi's own pause key or JSON-RPC) while Kodi
+    # also reports Caching: a pause is never a stall.
     conn = _conn(tmp_path)
     _, snapshot = _setup_channel(conn)
     window = _window(conn, snapshot)
@@ -3159,9 +3176,26 @@ def test_kodi_caching_is_not_a_user_pause(tmp_path):
     xbmc.set_condition('Player.Paused', True)
     xbmc.set_condition('Player.Caching', True)
 
-    _run_frozen(window, _stall_seconds())
+    _run_frozen(window, 3 * _stall_seconds())
 
-    assert window.session.state == 'reconnecting'
+    assert window.session.state == 'playing'
+    assert window.player.stop_calls == 0
+
+
+def test_kodimates_own_pause_wins_over_caching(tmp_path):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    window.player.time = 15
+    window._toggle_pause()
+    xbmc.set_condition('Player.Paused', False)  # Kodi has not caught up yet
+    xbmc.set_condition('Player.Caching', True)
+
+    _run_frozen(window, 3 * _stall_seconds())
+
+    assert window.session.state == 'playing'
 
 
 # -- replacing an ffmpegdirect stream waits for a full stop (ADR 0007) ---------
