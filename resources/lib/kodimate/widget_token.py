@@ -8,16 +8,16 @@ their own reload setting) to a widget path, so a new token makes them
 re-read it.
 
 The token changes when the Generation changes (a Refresh landed) and when
-what the Favourites or On now widgets show has moved on: a Programme
-boundary passed for one of their Channels, or the Favourites list or the
-on-now set changed. That is checked at most once a minute, just after each
+what the Favourites, On now or Recent widgets show has moved on: a
+Programme boundary passed for one of their Channels, or the Favourites
+list, the on-now set or the Recent list changed. That is checked at most once a minute, just after each
 wall-clock minute, with a few cheap queries (`snapshot`).
 
 No xbmc imports: the service wires `WidgetToken` to Window(10000).
 """
 from datetime import datetime, timedelta, timezone
 
-from . import channels, guide, widgets
+from . import channels, guide, history, widgets
 
 PROPERTY = 'kodimate.widgets'
 
@@ -48,16 +48,19 @@ def _airing_starts(conn, channel_ids, now):
 
 
 def snapshot(conn, now):
-    """What the Favourites and On now widgets show at `now`, reduced to
-    Channel ids in order and each one's airing Programme start. Equal
-    snapshots mean the same tiles (titles and art only change with the
-    Generation)."""
+    """What the Favourites, On now and Recent widgets show at `now`,
+    reduced to Channel ids in order and each one's airing Programme start.
+    Equal snapshots mean the same tiles (titles and art only change with
+    the Generation)."""
     favourite_ids = [row['id'] for row in channels.list_channels(conn, favourites=True)]
     on_now_ids = [row['id'] for row in widgets.on_now_channels(conn, now)]
-    starts = _airing_starts(conn, sorted(set(favourite_ids) | set(on_now_ids)), now)
+    recent_ids = [row['id'] for row in history.recent_channels(conn, widgets.RECENT_LIMIT)]
+    starts = _airing_starts(
+        conn, sorted(set(favourite_ids) | set(on_now_ids) | set(recent_ids)), now)
     return (
         tuple((cid, starts.get(cid)) for cid in favourite_ids),
         tuple((cid, starts[cid]) for cid in on_now_ids if cid in starts),
+        tuple((cid, starts.get(cid)) for cid in recent_ids),
     )
 
 

@@ -4,7 +4,7 @@ from datetime import datetime
 
 import pytest
 
-from kodimate import db, widget_token
+from kodimate import db, history, widget_token
 
 NOW = datetime(2026, 11, 6, 10, 15, 0)
 # 2026-11-06T10:15:00Z
@@ -184,6 +184,7 @@ def test_snapshot_lists_favourites_in_order_and_on_now_with_airing_starts(conn):
     assert widget_token.snapshot(conn, NOW) == (
         ((fav_none, None), (fav_epg, '2026-11-06T10:00:00Z')),
         ((fav_epg, '2026-11-06T10:00:00Z'), (other, '2026-11-06T09:00:00Z')),
+        (),
     )
 
 
@@ -225,13 +226,24 @@ def test_snapshot_changes_when_favourites_change_or_a_channel_is_hidden(conn):
     assert widget_token.snapshot(conn, NOW) != favourited
 
 
-def test_snapshot_ignores_channels_in_neither_widget(conn):
+def test_snapshot_changes_when_a_channel_is_played(conn):
+    pid = _provider(conn)
+    a = _channel(conn, pid, 'a', 1)
+    b = _channel(conn, pid, 'b', 2)
+    history.record_played(conn, pid, 'a', '2026-11-06T10:00:00Z')
+    assert widget_token.snapshot(conn, NOW)[2] == ((a, None),)
+
+    history.record_played(conn, pid, 'b', '2026-11-06T10:10:00Z')
+    assert widget_token.snapshot(conn, NOW)[2] == ((b, None), (a, None))
+
+
+def test_snapshot_ignores_channels_in_no_widget(conn):
     pid = _provider(conn)
     _channel(conn, pid, 'a', 1, epg='a.au')
     empty = widget_token.snapshot(conn, NOW)
     # A Programme for a Channel that is neither a Favourite nor airing now.
     _programme(conn, pid, 'a.au', '2026-11-06T12:00:00Z', '2026-11-06T13:00:00Z')
-    assert widget_token.snapshot(conn, NOW) == empty == ((), ())
+    assert widget_token.snapshot(conn, NOW) == empty == ((), (), ())
 
 
 # -- service wiring ---------------------------------------------------------------
