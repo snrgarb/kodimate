@@ -105,10 +105,18 @@ class ProvidersWindow(BaseWindow):
                 self._edit_selected()
 
     def close(self):
-        self._stop.set()
-        if hasattr(self, '_poll_thread'):
-            self._poll_thread.join(_POLL_JOIN_TIMEOUT_SECONDS)
+        self._stop_poll()
         super(ProvidersWindow, self).close()
+
+    def _after_modal(self):
+        self._stop_poll()
+
+    def _stop_poll(self):
+        if not hasattr(self, '_stop'):
+            return
+        self._stop.set()
+        if hasattr(self, '_poll_thread') and self._poll_thread is not threading.current_thread():
+            self._poll_thread.join(_POLL_JOIN_TIMEOUT_SECONDS)
 
     def _render(self, order=None):
         rows = providers.list_providers(self.conn)
@@ -304,6 +312,8 @@ class ProvidersWindow(BaseWindow):
                 generation = ipc.db_generation()
                 self._pending.observe(refreshing, generation)
                 with self._render_lock:
+                    if self._stop.is_set():
+                        return
                     if self._move_provider_id is not None:
                         render_pending = True
                     else:

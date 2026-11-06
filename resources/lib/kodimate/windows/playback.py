@@ -76,6 +76,16 @@ _UPNEXT_END_TOLERANCE_SECONDS = 5
 _NO_UPNEXT_TARGET = object()
 
 
+class _NoTimer(object):
+    """What PlaybackWindow._schedule returns once the window is closed."""
+
+    def cancel(self):
+        pass
+
+
+_NO_TIMER = _NoTimer()
+
+
 def _epoch(dt):
     return calendar.timegm(dt.utctimetuple())
 
@@ -139,6 +149,9 @@ class PlaybackWindow(xbmcgui.WindowXML):
         self._seek_stepper = None
         self._screensaver_inhibited = False
         self._initialised = False
+        # Set (under _lock) once the window is closed or its modal loop
+        # ended: from then on no timer or background thread touches it.
+        self._closed = False
         if self.osd_position is None:
             self.osd_position = self._addon_setting_string('osd_position', 'top')
         if self.osd_position != 'bottom':
@@ -174,8 +187,27 @@ class PlaybackWindow(xbmcgui.WindowXML):
     def open(cls, **kwargs):
         path = xbmcaddon.Addon().getAddonInfo('path')
         window = cls(cls.xmlFile, path, cls.theme, cls.res, **kwargs)
-        window.doModal()
+        try:
+            window.doModal()
+        finally:
+            window._after_modal()
         return window
+
+    def _schedule(self, delay_seconds, fn):
+        """Every window timer goes through here: none is armed once the
+        window closed, and one that fires runs under the window lock and
+        only while the window is open. Kodi frees the window's controls once
+        the script ends; a timer calling Control.setPosition after that
+        segfaulted Kodi (10:46 crash, issue #80 investigation)."""
+        if self._closed:
+            return _NO_TIMER
+
+        def run():
+            with self._lock:
+                if self._closed:
+                    return
+                fn()
+        return self.scheduler(delay_seconds, run)
 
     def onInit(self):
         # Kodi runs onInit again each time this window is activated anew
@@ -239,6 +271,8 @@ class PlaybackWindow(xbmcgui.WindowXML):
 
     def _on_generation_change(self, generation):
         with self._lock:
+            if self._closed:
+                return
             if self._digits:
                 self._render_pending = True
                 return
@@ -398,6 +432,8 @@ class PlaybackWindow(xbmcgui.WindowXML):
         (`KodimatePlayer`, issue #77): the Playback Session ends and the
         window shows 'stopped'."""
         with self._lock:
+            if self._closed:
+                return
             log.debug('Playback external stop callback: cause={0} pending={1}'.format(
                 cause, self._pending_transition is not None
             ))
@@ -425,6 +461,8 @@ class PlaybackWindow(xbmcgui.WindowXML):
 
     def _on_player_stop_or_end(self, is_ended):
         with self._lock:
+            if self._closed:
+                return
             log.debug(
                 'Playback stop/end callback: is_ended={0} pending={1} catchup={2} playing={3}'.format(
                     is_ended, self._pending_transition is not None, bool(self.catchup), self._playing
@@ -558,7 +596,7 @@ class PlaybackWindow(xbmcgui.WindowXML):
             if full_stop:
                 self._begin_pending_stop_wait()
             else:
-                self._pending_transition_fallback_timer = self.scheduler(
+                self._pending_transition_fallback_timer = self._schedule(
                     3, self._on_pending_transition_fallback
                 )
             return
@@ -630,13 +668,22 @@ class PlaybackWindow(xbmcgui.WindowXML):
         # failure toast + close (issue #28), which is only reachable when
         # self.catchup is set (a catch-up PlaybackSession never reports any
         # other failure reason).
+        #
+        # Runs without the window lock (lock order, see _show_bar), so a
+        # racing close() shows only as _closed here. close() aborts an alive
+        # session under the session lock this runs under, so no session
+        # callback follows a close.
+        if self._closed:
+            return
         addon = xbmcaddon.Addon()
         if state == 'failed' and reason == 'catchup_unavailable':
             self.setProperty('state', state)
             self.setProperty('reason', reason)
             self.notify('Kodimate', l10n.format_localized(
                 addon.getLocalizedString(_STR_CATCHUP_UNAVAILABLE), self.snapshot['provider_name']))
-            self.close()
+            # close() takes the window lock: never from here, under the
+            # session lock (the UI thread takes them the other way round).
+            self._schedule(0, self.close)
             return
         self.setProperty('state', state)
         self.setProperty('reason', reason or '')
@@ -739,7 +786,7 @@ class PlaybackWindow(xbmcgui.WindowXML):
             self._arm_upnext_tick()
 
     def _arm_upnext_tick(self):
-        self._upnext_timer = self.scheduler(1, self._upnext_tick)
+        self._upnext_timer = self._schedule(1, self._upnext_tick)
 
     def _upnext_tick(self):
         with self._lock:
@@ -767,7 +814,7 @@ class PlaybackWindow(xbmcgui.WindowXML):
         if session is not None:
             session.abort()
             self.player.detach(session)
-        self._upnext_fallback_timer = self.scheduler(3, self._on_upnext_fallback)
+        self._upnext_fallback_timer = self._schedule(3, self._on_upnext_fallback)
 
     def _on_upnext_fallback(self):
         with self._lock:
@@ -884,7 +931,7 @@ class PlaybackWindow(xbmcgui.WindowXML):
             self.setProperty('now_times', osd.format_times(target['start'], target['end'], self._tz))
             self._show_bar(arm_hide=True)
             self._cancel_step_timer()
-            self._step_timer = self.scheduler(self.number_commit_delay, self._commit_step)
+            self._step_timer = self._schedule(self.number_commit_delay, self._commit_step)
 
     def _commit_step(self):
         with self._lock:
@@ -913,7 +960,7 @@ class PlaybackWindow(xbmcgui.WindowXML):
             self._step_timer = None
 
     def _set_progress(self, fraction):
-        if self._stopped():
+        if self._closed or self._stopped():
             return
         try:
             self.getControl(PROGRESS_FILL_ID).setWidth(int(PROGRESS_WIDTH * fraction))
@@ -996,7 +1043,7 @@ class PlaybackWindow(xbmcgui.WindowXML):
             self.setProperty('seek_step', '')
             return
         self.setProperty('seek_step', seek.format_step(step))
-        self._seek_timer = self.scheduler(self.seek_delay_ms / 1000.0, self._commit_seek)
+        self._seek_timer = self._schedule(self.seek_delay_ms / 1000.0, self._commit_seek)
 
     def _commit_seek(self):
         with self._lock:
@@ -1260,13 +1307,15 @@ class PlaybackWindow(xbmcgui.WindowXML):
         # the other is a lock-order deadlock. setProperty and the timer
         # cancel/arm here are cheap; callers that need atomicity already
         # hold self._lock themselves (an RLock), so nothing is lost.
+        if self._closed:
+            return
         was_hidden = self.getProperty('bar_visible') != '1'
         self.setProperty('bar_visible', '1')
         if was_hidden and not self._list_open:
             self.setFocusId(SEEK_ROW_ID)
         self._cancel_hide_timer()
         if arm_hide and not self._paused:
-            self._hide_timer = self.scheduler(self.osd_hide_seconds, self._hide_bar)
+            self._hide_timer = self._schedule(self.osd_hide_seconds, self._hide_bar)
 
     def _hide_bar(self):
         with self._lock:
@@ -1288,6 +1337,19 @@ class PlaybackWindow(xbmcgui.WindowXML):
         return self._stop_event is not None and self._stop_event.is_set()
 
     def _tick(self):
+        # Draw only under the window lock, so never after close() (which
+        # takes it); but never wait for it either: close() holds it while it
+        # joins this thread. A busy window just skips this second's update.
+        if not self._lock.acquire(False):
+            return
+        try:
+            if self._closed:
+                return
+            self._tick_locked()
+        finally:
+            self._lock.release()
+
+    def _tick_locked(self):
         if self._stopped():
             return
         try:
@@ -1459,7 +1521,7 @@ class PlaybackWindow(xbmcgui.WindowXML):
             self._digits += str(digit)
             self.setProperty('digits', self._digits)
             self._cancel_digit_timer()
-            self._digit_timer = self.scheduler(self.number_commit_delay, self._commit_digits)
+            self._digit_timer = self._schedule(self.number_commit_delay, self._commit_digits)
 
     def _commit_digits(self):
         with self._lock:
@@ -1638,6 +1700,22 @@ class PlaybackWindow(xbmcgui.WindowXML):
         self.close()
 
     def close(self):
+        # Under the window lock: a timer callback already running finishes
+        # first, and every later one sees _closed. Never called from a
+        # session callback, which holds the session lock (see _on_state).
+        with self._lock:
+            self._stop_background_work()
+        super(PlaybackWindow, self).close()
+
+    def _after_modal(self):
+        """The modal loop ended, by close() or not (e.g. Kodi took the
+        window down): nothing may keep running and touch it afterwards."""
+        with self._lock:
+            self._stop_background_work()
+
+    def _stop_background_work(self):
+        """Idempotent; caller holds _lock."""
+        self._closed = True
         # Never leave a Playback Session or a deferred transition running
         # behind a closed window: either would keep reconnecting / start a
         # new stream with nothing on screen (issue #77).
@@ -1664,4 +1742,3 @@ class PlaybackWindow(xbmcgui.WindowXML):
         if self._screensaver_inhibited:
             xbmc.executebuiltin('InhibitScreensaver(false)')
             self._screensaver_inhibited = False
-        super(PlaybackWindow, self).close()

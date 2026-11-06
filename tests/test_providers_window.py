@@ -207,3 +207,20 @@ def test_delete_with_empty_strings_still_asks_with_provider_name(tmp_path, monke
         assert providers.get_provider(conn, pid) is not None
     finally:
         conn.close()
+
+
+def test_a_modal_loop_that_ends_without_close_stops_the_poll_thread(tmp_path):
+    # Its poll thread renders the list: it must stop however the window went
+    # away, so it never touches a control after the script ends.
+    conn = db.open_db(str(tmp_path / "kodimate.db"))
+    try:
+        class _Providers(ProvidersWindow):
+            def doModal(self):
+                self.onInit()
+
+        window = _Providers.open(conn=conn)
+
+        assert window._stop.is_set()
+        assert not window._poll_thread.is_alive()
+    finally:
+        conn.close()

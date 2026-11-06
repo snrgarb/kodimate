@@ -278,13 +278,25 @@ class GuideWindow(BaseWindow):
         self._render_panel()
 
     def close(self):
-        with self._lock:
+        self._stop_background_work()
+        super(GuideWindow, self).close()
+
+    def _after_modal(self):
+        self._stop_background_work()
+
+    def _stop_background_work(self):
+        """Idempotent. A tick or notification already waiting on the lock
+        sees _closed and returns without touching a control."""
+        lock = getattr(self, '_lock', None)
+        if lock is None:  # never initialised: nothing running
+            return
+        with lock:
             self._closed = True
             if getattr(self, '_watcher', None) is not None:
                 self._watcher.stop()
             if getattr(self, '_now_tick_timer', None) is not None:
                 self._now_tick_timer.cancel()
-        super(GuideWindow, self).close()
+                self._now_tick_timer = None
 
     def onAction(self, action):
         action_id = action.getId()
