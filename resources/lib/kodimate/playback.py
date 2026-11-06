@@ -397,6 +397,17 @@ class PlaybackSession(object):
             self.logger.debug('Playback callback: onPlayBackError')
             self._handle_stop_or_error(is_error=True)
 
+    def on_open_failed(self):
+        """Kodi's onPlayBackStopped, unrequested, while this session's play()
+        was still opening (no onAVStarted yet): the Attempt's stream could
+        not be opened. ffmpegdirect reports a failed OpenInputStream as a
+        stop, not an error, so this is handled as onPlayBackError -- a failed
+        Attempt that leads to the next one, or to Failed once they are all
+        spent -- and never as an external stop (issue #82)."""
+        with self._lock:
+            self.logger.debug('Playback callback: onPlayBackStopped while opening (open failed)')
+            self._handle_stop_or_error(is_error=True)
+
     def on_stopped(self):
         """Kodi's onPlayBackStopped for a stop Kodimate itself requested
         (`KodimatePlayer` tells the two apart; an unrequested one arrives as

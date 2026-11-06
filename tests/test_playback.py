@@ -1911,3 +1911,85 @@ def test_a_reconnect_attempt_due_after_another_addon_took_the_player_opens_nothi
 
     assert state.calls[-1] == ('stopped', None)
     assert len(player.plays) == 1
+
+
+# -- issue #82: an Attempt whose open fails (Kodi: onPlayBackStopped while
+# Kodimate's play() was still opening; KodimatePlayer forwards it as
+# on_open_failed) is a failed Attempt, never an external stop -----------------
+
+def test_open_failure_of_a_start_attempt_probes_and_makes_attempt_2():
+    session, player, scheduler, clock, probe, logger, state, persist = _session(
+        _m3u_snapshot(), probe_results=[503]
+    )
+    session.start()
+    clock.advance(5)
+
+    session.on_open_failed()
+
+    assert len(probe.calls) == 1
+    assert len(player.plays) == 2
+    assert session.state == 'connecting'
+    assert ('stopped', None) not in state.calls
+
+
+def test_open_failure_of_the_last_start_attempt_ends_in_failed():
+    session, player, scheduler, clock, probe, logger, state, persist = _session(
+        _m3u_snapshot(), probe_results=[503, 503]
+    )
+    session.start()
+    session.on_open_failed()
+
+    session.on_open_failed()
+
+    assert state.calls[-1] == ('failed', 'unavailable')
+
+
+def test_open_failure_of_a_reconnect_attempt_schedules_the_next_one():
+    session, player, scheduler, clock, probe, logger, state, persist = _playing_session()
+    session.on_ended()  # Drop
+    scheduler.advance(0)  # Reconnect Attempt 1
+    assert len(player.plays) == 2
+    clock.advance(20)
+
+    session.on_open_failed()
+
+    assert session.state == 'reconnecting'
+    assert ('stopped', None) not in state.calls
+    scheduler.advance(playback.RECONNECT_DELAYS[1])
+    assert len(player.plays) == 3
+
+
+def test_open_failure_of_every_reconnect_attempt_ends_in_failed():
+    session, player, scheduler, clock, probe, logger, state, persist = _playing_session()
+    session.on_ended()
+
+    for delay in playback.RECONNECT_DELAYS:
+        scheduler.advance(delay)
+        clock.advance(10)
+        session.on_open_failed()
+
+    assert len(player.plays) == 1 + len(playback.RECONNECT_DELAYS)
+    assert state.calls[-1] == ('failed', 'unavailable')
+    assert ('stopped', None) not in state.calls
+
+
+def test_open_failure_while_waiting_out_a_stopped_stream_is_its_teardown():
+    session, player, scheduler, clock, probe, logger, state, persist, progress = _playing_live_session()
+    _past_stall(scheduler, clock, progress)
+    assert session.state == 'reconnecting'
+    plays_before = len(player.plays)
+
+    session.on_open_failed()
+
+    assert session._stop_wait is not None and session._stop_wait.callback_seen
+    assert len(player.plays) == plays_before
+
+
+def test_open_failure_after_the_session_ended_is_ignored():
+    session, player, scheduler, clock, probe, logger, state, persist = _playing_session()
+    session.on_external_stop()
+    calls_before = list(state.calls)
+
+    session.on_open_failed()
+
+    assert state.calls == calls_before

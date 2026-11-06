@@ -404,7 +404,7 @@
                         <width>32</width>
                         <height>32</height>
                         <texture>play.png</texture>
-                        <visible>String.IsEqual(Window.Property(paused),1)</visible>
+                        <visible>String.IsEqual(Window.Property(paused),1) | String.IsEqual(Window.Property(state),stopped) | String.IsEqual(Window.Property(state),failed)</visible>
                     </control>
                     <control type="image">
                         <posx>6</posx>
@@ -412,7 +412,7 @@
                         <width>32</width>
                         <height>32</height>
                         <texture>pause.png</texture>
-                        <visible>!String.IsEqual(Window.Property(paused),1)</visible>
+                        <visible>!String.IsEqual(Window.Property(paused),1) + !String.IsEqual(Window.Property(state),stopped) + !String.IsEqual(Window.Property(state),failed)</visible>
                     </control>
                 </control>
                 <control type="group">

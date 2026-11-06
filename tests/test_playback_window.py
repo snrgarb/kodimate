@@ -3481,3 +3481,75 @@ def test_a_modal_loop_that_ends_without_close_still_stops_all_background_work(tm
     assert window._stop_event.is_set()
     assert window.scheduler.pending_count() == 0
     assert window.player.stop_calls == 1
+
+
+# -- issue #82: a failed open is a failed Attempt; the OSD resets after a stop --
+
+def test_open_failure_of_a_reconnect_attempt_makes_the_next_attempt(tmp_path):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    window.clock.advance(60)
+    window.on_ended()  # Drop
+    window.scheduler.advance(0)  # Reconnect Attempt 1
+    plays_before = len(window.player.plays)
+
+    window.on_open_failed()
+    window.scheduler.advance(playback.RECONNECT_DELAYS[1])
+
+    assert window.getProperty('state') == 'reconnecting'
+    assert len(window.player.plays) == plays_before + 1
+
+
+def test_open_failure_while_a_transition_awaits_our_own_stop_runs_the_transition(tmp_path):
+    conn = _conn(tmp_path)
+    window = _zap_pending(conn)
+    plays_before = len(window.player.plays)
+
+    window.on_open_failed()
+
+    assert len(window.player.plays) == plays_before + 1
+    assert window.getProperty('channel_name') == 'Bravo'
+
+
+def test_external_stop_clears_the_behind_live_badge_and_the_pause(tmp_path):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    window.player.total_time = 100
+    window.player.time = 57
+    window._update_behind_live()
+    window.onAction(xbmcgui.Action(xbmcgui.ACTION_PAUSE))
+    assert window.getProperty('behind_text') == '-00:43'
+    assert window.getProperty('paused') == '1'
+
+    window.on_external_stop('stop')
+
+    assert window.getProperty('state') == 'stopped'
+    assert window.getProperty('paused') == '0'
+    assert window.getProperty('behind_live') == '0'
+    assert window.getProperty('behind_text') == ''
+
+
+def test_failed_session_clears_the_behind_live_badge(tmp_path):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    window.player.total_time = 100
+    window.player.time = 40
+    window._update_behind_live()
+    window.clock.advance(60)
+    window.on_ended()  # Drop
+
+    for delay in playback.RECONNECT_DELAYS:
+        window.scheduler.advance(delay)
+        window.on_open_failed()
+
+    assert window.getProperty('state') == 'failed'
+    assert window.getProperty('behind_text') == ''

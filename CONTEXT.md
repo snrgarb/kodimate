@@ -155,7 +155,7 @@ A live Playing session whose playback position has not moved for 20 s (Kodi stuc
 _Avoid_: freeze, hang
 
 **Stopped**:
-The terminal Playback Session state after an external stop: a stop Kodimate did not ask for (Kodi's own Stop, JSON-RPC `Player.Stop`) or another add-on starting playback. No Attempts follow. Kodimate's own stops (Zapping, a Stall, a start timeout) never end a session this way.
+The terminal Playback Session state after an external stop: a stop Kodimate did not ask for (Kodi's own Stop, JSON-RPC `Player.Stop`) once the Attempt's stream has started, or another add-on starting playback. No Attempts follow. Kodimate's own stops (Zapping, a Stall, a start timeout) never end a session this way, and neither does a stop while an Attempt is still opening: Kodi reports a stream that fails to open as a stop, so that is a failed Attempt (issue #82).
 
 **Failed**:
 The terminal Playback Session state after every Attempt (including any Live Form fallback) has failed. The user stays in the player with the Failure Reason shown and the channel list open; selecting the same Channel again starts a fresh Playback Session.

@@ -421,6 +421,20 @@ class PlaybackWindow(xbmcgui.WindowXML):
         if session is not None:
             session.on_error()
 
+    def on_open_failed(self):
+        """Kodimate's play() failed to open (`KodimatePlayer`, issue #82): a
+        failed Attempt for the session. While Kodimate waits for its own
+        stop of the outgoing session, it is that stop's answer."""
+        with self._lock:
+            if self._closed:
+                return
+            if self._awaiting_own_stop():
+                self._on_player_stop_or_end(is_ended=False)
+                return
+            session = self.session
+        if session is not None:
+            session.on_open_failed()
+
     def on_stopped(self):
         self._on_player_stop_or_end(is_ended=False)
 
@@ -535,7 +549,16 @@ class PlaybackWindow(xbmcgui.WindowXML):
         self._playing = False
         self.setProperty('state', 'stopped')
         self.setProperty('status_text', '')
+        self._clear_behind_live()
         self._show_bar(arm_hide=False)
+
+    def _clear_behind_live(self):
+        """Nothing plays any more (stopped, failed): drop the last
+        behind-live reading, which the 1 Hz tick no longer updates."""
+        if self.catchup is not None:
+            return
+        self.setProperty('behind_live', '0')
+        self.setProperty('behind_text', '')
 
     def _awaiting_upnext_stop(self):
         """Up-next stopped the session and waits for its stop callback."""
@@ -702,6 +725,9 @@ class PlaybackWindow(xbmcgui.WindowXML):
             self.setProperty('status_text', text)
 
         self._playing = (state == 'playing')
+        if state in ('stopped', 'failed'):
+            # on_external_stop already reset the pause under the window lock.
+            self._clear_behind_live()
         self._show_bar(arm_hide=(state == 'playing'))
         if state == 'failed':
             self._open_list()
