@@ -24,6 +24,10 @@ def _no_open_kodimate_windows():
     (issue #83: windows register there on onInit)."""
     import xbmcgui
     home = xbmcgui._window_properties.setdefault(10000, {})
-    for key in ('script.kodimate.window_stack', 'script.kodimate.front_window'):
+    for key in ('script.kodimate.window_stack', 'script.kodimate.front_window',
+                'script.kodimate.play_request'):
         home.pop(key, None)
+    # Windows a test left open must not receive the next test's requests.
+    from kodimate import ipc
+    ipc.request_router.reset()
     yield

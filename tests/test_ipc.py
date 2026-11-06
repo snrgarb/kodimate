@@ -428,3 +428,162 @@ def test_instance_running_reads_a_fresh_lock_only():
     assert ipc.instance_running(window, clock=lambda: 990 + ipc.INSTANCE_STALE_SECONDS) is False
     window.setProperty('script.kodimate.instance', 'garbage')
     assert ipc.instance_running(window, clock=lambda: 1000) is False
+
+
+# -- issue #91: Play and Guide requests to a running Kodimate -----------------
+
+def _post(window, kind='play', channel_id=7, at=1000.0):
+    sent = []
+    ipc.post_request(kind, channel_id, window=window, clock=_Clock(at), execute=sent.append)
+    return sent
+
+
+def test_post_request_writes_the_property_and_notifies_the_running_script():
+    window = FakeWindow()
+    sent = _post(window, 'guide', 42, at=1000.5)
+    assert window.getProperty('script.kodimate.play_request') == 'guide;42;1000.500'
+    assert sent == ['NotifyAll(script.kodimate,play_request)']
+
+
+def test_post_request_refuses_an_unknown_kind():
+    with pytest.raises(ValueError):
+        ipc.post_request('record', 1, window=FakeWindow(), execute=lambda cmd: None)
+
+
+def test_a_request_is_taken_once():
+    window = FakeWindow()
+    _post(window, 'play', 7, at=1000.0)
+    assert ipc.take_request(window, clock=_Clock(1003.0)) == ('play', 7)
+    assert ipc.take_request(window, clock=_Clock(1003.0)) is None
+    assert window.getProperty('script.kodimate.play_request') == ''
+
+
+def test_a_stale_request_is_ignored_and_cleared():
+    window = FakeWindow()
+    _post(window, at=1000.0)
+    assert ipc.take_request(window, clock=_Clock(1000.0 + ipc.REQUEST_STALE_SECONDS + 1)) is None
+    assert window.getProperty('script.kodimate.play_request') == ''
+
+
+def test_a_request_exactly_at_the_stale_limit_is_still_taken():
+    window = FakeWindow()
+    _post(window, at=1000.0)
+    assert ipc.take_request(window, clock=_Clock(1000.0 + ipc.REQUEST_STALE_SECONDS)) == ('play', 7)
+
+
+@pytest.mark.parametrize('raw', ['garbage', 'record;1;1000', 'play;x;1000', 'play;1'])
+def test_a_garbled_request_is_ignored_and_cleared(raw):
+    window = FakeWindow()
+    window.setProperty('script.kodimate.play_request', raw)
+    assert ipc.take_request(window, clock=_Clock(1000.0)) is None
+    assert window.getProperty('script.kodimate.play_request') == ''
+
+
+class _Watcher(object):
+    instances = []
+
+    def __init__(self, on_request):
+        self.on_request = on_request
+        self.stopped = False
+        _Watcher.instances.append(self)
+
+    def stop(self):
+        self.stopped = True
+
+
+def _router(window, now=1001.0):
+    fronted = []
+    router = ipc.RequestRouter(window=window, clock=_Clock(now), front=lambda: fronted.append(1),
+                               watcher_cls=_Watcher)
+    return router, fronted
+
+
+def test_router_hands_a_play_request_to_the_topmost_window_that_takes_play():
+    window = FakeWindow()
+    router, fronted = _router(window)
+    got = []
+    router.add(('play', 'guide'), lambda kind, cid: got.append(('guide window', kind, cid)))
+    router.add(('play',), lambda kind, cid: got.append(('playback window', kind, cid)))
+    _post(window, 'play', 7)
+
+    assert router.check() is True
+    assert got == [('playback window', 'play', 7)]
+    assert router.check() is False  # consumed once
+    assert got == [('playback window', 'play', 7)] and fronted == []
+
+
+def test_router_passes_a_guide_request_down_past_playback():
+    window = FakeWindow()
+    router, _ = _router(window)
+    got = []
+    router.add(('play', 'guide'), lambda kind, cid: got.append(('guide window', kind, cid)))
+    router.add(('play',), lambda kind, cid: got.append(('playback window', kind, cid)))
+    _post(window, 'guide', 9)
+
+    router.check()
+
+    assert got == [('guide window', 'guide', 9)]
+
+
+def test_router_drops_a_request_no_window_takes_and_only_brings_kodimate_forward():
+    # Startup autoplay: Playback is up with no Live TV view under it yet.
+    window = FakeWindow()
+    router, fronted = _router(window)
+    got = []
+    router.add(('play',), lambda kind, cid: got.append(cid))
+    _post(window, 'guide', 9)
+
+    assert router.check() is False
+    assert got == [] and fronted == [1]
+    assert window.getProperty('script.kodimate.play_request') == ''
+
+
+def test_router_ignores_a_stale_request():
+    window = FakeWindow()
+    router, fronted = _router(window, now=1000.0 + ipc.REQUEST_STALE_SECONDS + 1)
+    got = []
+    router.add(('play', 'guide'), lambda kind, cid: got.append(cid))
+    _post(window, at=1000.0)
+
+    assert router.check() is False
+    assert got == [] and fronted == []
+
+
+def test_router_listens_while_a_window_is_registered_and_stops_after_the_last_leaves():
+    window = FakeWindow()
+    router, _ = _router(window)
+    got = []
+    guide_token = router.add(('play', 'guide'), lambda kind, cid: got.append(('guide', cid)))
+    playback_token = router.add(('play',), lambda kind, cid: got.append(('playback', cid)))
+    watcher = router.watcher
+    assert watcher.on_request == router.check
+
+    router.remove(playback_token)
+    _post(window, 'play', 3)
+    watcher.on_request()
+    assert got == [('guide', 3)]
+
+    router.remove(guide_token)
+    router.remove(guide_token)  # idempotent
+    assert watcher.stopped is True and router.watcher is None
+
+
+def test_router_with_no_window_leaves_the_request_alone():
+    window = FakeWindow()
+    router, _ = _router(window)
+    _post(window)
+    assert router.check() is False
+    assert window.getProperty('script.kodimate.play_request') != ''
+
+
+def test_request_watcher_wakes_only_on_kodimates_play_request():
+    calls = []
+    watcher = ipc.RequestWatcher(lambda: calls.append(1))
+    watcher.onNotification('script.kodimate', 'Other.refreshed', '{}')
+    watcher.onNotification('some.other.addon', 'Other.play_request', '{}')
+    assert calls == []
+    watcher.onNotification('script.kodimate', 'Other.play_request', '{}')
+    assert calls == [1]
+    watcher.stop()
+    watcher.onNotification('script.kodimate', 'Other.play_request', '{}')
+    assert calls == [1]

@@ -8,7 +8,7 @@ import xbmc
 import xbmcgui
 import xbmcplugin
 
-from kodimate import db, plugin
+from kodimate import db, ipc, plugin
 
 NOW = datetime(2026, 11, 6, 10, 15, 0)
 
@@ -61,12 +61,16 @@ class _Calls(object):
     def __init__(self, front=True):
         self.executed = []
         self.notified = []
+        self.posted = []
         self.fronted = 0
         self._front = front
 
     def handoff(self, action, channel_id, conn, running):
         return plugin.handoff(action, channel_id, conn, running, self.executed.append,
-                              self.notified.append, self.bring_to_front)
+                              self.notified.append, self.post_request)
+
+    def post_request(self, action, channel_id):
+        self.posted.append((action, channel_id))
 
     def bring_to_front(self):
         self.fronted += 1
@@ -78,7 +82,7 @@ def test_play_when_kodimate_is_not_running_runs_the_script(conn):
     calls = _Calls()
     assert calls.handoff('play', str(cid), conn, running=False) == 'script'
     assert calls.executed == ['RunScript(script.kodimate,play,{0})'.format(cid)]
-    assert calls.notified == [] and calls.fronted == 0
+    assert calls.notified == [] and calls.posted == []
 
 
 def test_guide_when_kodimate_is_not_running_runs_the_script_with_guide(conn):
@@ -88,18 +92,13 @@ def test_guide_when_kodimate_is_not_running_runs_the_script_with_guide(conn):
     assert calls.executed == ['RunScript(script.kodimate,guide,{0})'.format(cid)]
 
 
-def test_play_when_kodimate_is_running_brings_it_to_the_front(conn):
+@pytest.mark.parametrize('action', ['play', 'guide'])
+def test_when_kodimate_is_running_posts_a_request_to_it(conn, action):
     cid = _channel(conn, _provider(conn))
     calls = _Calls()
-    assert calls.handoff('play', str(cid), conn, running=True) == 'front'
-    assert calls.executed == [] and calls.fronted == 1 and calls.notified == []
-
-
-def test_running_with_no_window_to_bring_forward_says_so(conn):
-    cid = _channel(conn, _provider(conn))
-    calls = _Calls(front=False)
-    calls.handoff('play', str(cid), conn, running=True)
-    assert calls.notified == [plugin._STR_ALREADY_RUNNING]
+    assert calls.handoff(action, str(cid), conn, running=True) == 'request'
+    assert calls.posted == [(action, cid)]
+    assert calls.executed == [] and calls.notified == []
 
 
 @pytest.mark.parametrize('setup', ['unknown', 'stale', 'disabled', 'garbage'])
@@ -116,7 +115,7 @@ def test_unavailable_channel_only_notifies(conn, setup):
         calls = _Calls()
         assert calls.handoff('play', str(cid), conn, running=running) == 'unavailable'
         assert calls.notified == [plugin._STR_NOT_AVAILABLE]
-        assert calls.executed == [] and calls.fronted == 0
+        assert calls.executed == [] and calls.posted == []
 
 
 def test_no_database_means_not_available():
@@ -320,15 +319,18 @@ def test_play_route_runs_the_script_when_not_running(profile):
     assert xbmcplugin.directories == {}
 
 
-def test_play_route_brings_a_running_kodimate_forward(profile):
+@pytest.mark.parametrize('action', ['play', 'guide'])
+def test_route_posts_a_request_to_a_running_kodimate(profile, action):
     cid = _seed_favourite(profile)
     home = xbmcgui.Window(10000)
     home.setProperty('script.kodimate.instance', 'other;{0}'.format(int(time.time())))
     home.setProperty('script.kodimate.window_stack', '13003,13004')
 
-    plugin.run(['plugin://script.kodimate/', '-1', '?action=play&channel={0}'.format(cid)])
+    plugin.run(['plugin://script.kodimate/', '-1', '?action={0}&channel={1}'.format(action, cid)])
 
-    assert xbmc.executebuiltin_calls == ['ActivateWindow(13003)', 'ActivateWindow(13004)']
+    # The running script comes to the front itself, once it has the request.
+    assert xbmc.executebuiltin_calls == ['NotifyAll(script.kodimate,play_request)']
+    assert ipc.take_request(home) == (action, cid)
     home.setProperty('script.kodimate.instance', '')
 
 

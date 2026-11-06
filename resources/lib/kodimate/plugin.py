@@ -85,22 +85,22 @@ def text(addon, string_id):
     return addon.getLocalizedString(string_id) or _FALLBACK[string_id]
 
 
-def handoff(action, channel_id, conn, running, execute, notify, bring_to_front):
+def handoff(action, channel_id, conn, running, execute, notify, post_request):
     """Selecting a tile ('play') or its "Open in Guide" ('guide').
 
     Unknown or gone Channel: notify, nothing else. Kodimate not running:
-    RunScript(script.kodimate, <action>, <id>). Running: bring it to the
-    front (W2 replaces this with a Play/Guide request). Returns what it did:
-    'unavailable', 'script' or 'front'."""
+    RunScript(script.kodimate, <action>, <id>). Running: post a Play or
+    Guide request (`post_request(action, id)`, ipc.post_request); the
+    running script acts on it and comes to the front itself. Returns what
+    it did: 'unavailable', 'script' or 'request'."""
     if conn is None or channels.available_channel_key(conn, channel_id) is None:
         notify(_STR_NOT_AVAILABLE)
         return 'unavailable'
     if not running:
         execute('RunScript({0},{1},{2})'.format(ADDON_ID, action, int(channel_id)))
         return 'script'
-    if not bring_to_front():
-        notify(_STR_ALREADY_RUNNING)
-    return 'front'
+    post_request(action, int(channel_id))
+    return 'request'
 
 
 def open_kodimate(running, execute, notify, bring_to_front):
@@ -220,7 +220,7 @@ def run(argv, now=None, tz=None):
             xbmcgui.Dialog().notification('Kodimate', text(addon, string_id))
 
         outcome = handoff(kind, target[1], conn, ipc.instance_running(),
-                          xbmc.executebuiltin, notify, ipc.bring_to_front)
+                          xbmc.executebuiltin, notify, ipc.post_request)
         log.log("Kodimate plugin: {0} channel {1}: {2}".format(kind, target[1], outcome))
     finally:
         if conn is not None:
