@@ -4594,14 +4594,18 @@ def test_skin_channel_column_matches_the_geometry_constants():
 
 
 def test_skin_focused_channel_cell_depends_on_the_zone():
+    # Only the zone with focus shows the full fill: with focus on the grid,
+    # rail, panel or Groups list the column's selected row takes the
+    # unfocused fill and the accent bar.
     _root, by_id = _skin_by_id()
     focused = by_id[str(CHANNEL_LIST_ID)].find('focusedlayout')
     fills = {c.findtext('colordiffuse'): c.findtext('visible') for c in focused.iter('control')
              if c.findtext('texture') == 'white.png'}
-    grid = 'String.IsEqual(Window.Property(guide_zone),grid)'
-    assert fills['ff126cb5'] == '!' + grid
-    assert fills['ff1b2125'] == grid
-    assert fills['ff1e96e6'] == grid
+    column = 'String.IsEqual(Window.Property(guide_zone),column)'
+    assert fills['ff126cb5'] == column
+    assert fills['ff1b2125'] == '!' + column
+    assert fills['ff1e96e6'] == '!' + column
+    assert fills['ffffffff'] == column + ' + String.IsEqual(ListItem.Property(playing),1)'
 
 
 def test_skin_hint_bar_sits_under_the_last_row_with_no_background():

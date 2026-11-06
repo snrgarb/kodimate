@@ -968,10 +968,11 @@
                     <visible>String.IsEmpty(ListItem.Property(logo))</visible>
                 </control>
             </itemlayout>
-            <!-- Focused row: in the Channel column zone the cell takes the
-                 full focus fill; in the grid zone only the cursor cell is
-                 blue, so the channel cell gets a lighter fill and the
-                 accent bar (guide_zone is set by GuideWindow._apply_zone). -->
+            <!-- Selected row: only while the Channel column zone has focus
+                 does the cell take the full focus fill; in every other zone
+                 (grid, rail, panel, Groups list) it gets the unfocused fill
+                 and the accent bar, so only the focused zone looks focused
+                 (guide_zone is set by GuideWindow._apply_zone). -->
             <focusedlayout width="176" height="80">
                 <control type="image">
                     <posx>0</posx>
@@ -980,7 +981,7 @@
                     <height>78</height>
                     <texture>white.png</texture>
                     <colordiffuse>ff126cb5</colordiffuse>
-                    <visible>!String.IsEqual(Window.Property(guide_zone),grid)</visible>
+                    <visible>String.IsEqual(Window.Property(guide_zone),column)</visible>
                 </control>
                 <control type="image">
                     <posx>0</posx>
@@ -989,7 +990,7 @@
                     <height>78</height>
                     <texture>white.png</texture>
                     <colordiffuse>ff1b2125</colordiffuse>
-                    <visible>String.IsEqual(Window.Property(guide_zone),grid)</visible>
+                    <visible>!String.IsEqual(Window.Property(guide_zone),column)</visible>
                 </control>
                 <control type="image">
                     <posx>0</posx>
@@ -998,7 +999,7 @@
                     <height>78</height>
                     <texture>white.png</texture>
                     <colordiffuse>ff1e96e6</colordiffuse>
-                    <visible>String.IsEqual(Window.Property(guide_zone),grid)</visible>
+                    <visible>!String.IsEqual(Window.Property(guide_zone),column)</visible>
                 </control>
                 <control type="image">
                     <posx>0</posx>
@@ -1007,7 +1008,7 @@
                     <height>78</height>
                     <texture>white.png</texture>
                     <colordiffuse>ffffffff</colordiffuse>
-                    <visible>!String.IsEqual(Window.Property(guide_zone),grid) + String.IsEqual(ListItem.Property(playing),1)</visible>
+                    <visible>String.IsEqual(Window.Property(guide_zone),column) + String.IsEqual(ListItem.Property(playing),1)</visible>
                 </control>
                 <control type="label">
                     <posx>20</posx>
