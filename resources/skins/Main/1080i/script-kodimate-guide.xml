@@ -1278,59 +1278,239 @@
             </control>
         </control>
 
+        <!-- Channel panel (issue #88): x 133-503, y 69-1022. The header
+             button (521) shows the active filter and opens the Groups list
+             (520) in place of the channel rows (522); panel_mode picks the
+             list shown. Left/Right stay pinned to self: zone changes are
+             decided in windows/guide.py. -->
         <control type="group">
             <control type="image">
-                <posx>150</posx>
-                <posy>60</posy>
-                <width>385</width>
-                <height>946</height>
+                <posx>133</posx>
+                <posy>69</posy>
+                <width>370</width>
+                <height>953</height>
                 <texture>white.png</texture>
-                <colordiffuse>ff181818</colordiffuse>
+                <colordiffuse>ff17191b</colordiffuse>
             </control>
-            <control type="label">
-                <posx>162</posx>
-                <posy>60</posy>
-                <width>373</width>
-                <height>60</height>
-                <label>$ADDON[script.kodimate 32125]</label>
-                <font>font10</font>
+            <control type="button" id="521">
+                <posx>133</posx>
+                <posy>69</posy>
+                <width>370</width>
+                <height>65</height>
+                <label>$INFO[Window.Property(guide_filter)]</label>
+                <font>font12</font>
+                <textcolor>ffffffff</textcolor>
+                <focusedcolor>ffffffff</focusedcolor>
                 <align>left</align>
                 <aligny>center</aligny>
-                <textcolor>ffffffff</textcolor>
+                <textoffsetx>21</textoffsetx>
+                <texturefocus colordiffuse="ff126cb5">white.png</texturefocus>
+                <texturenofocus>-</texturenofocus>
+                <onleft>521</onleft>
+                <onright>521</onright>
+                <onup>521</onup>
+                <ondown condition="String.IsEqual(Window.Property(panel_mode),groups)">520</ondown>
+                <ondown>522</ondown>
+                <onback>9000</onback>
             </control>
             <control type="image">
-                <posx>495</posx>
-                <posy>74</posy>
+                <posx>466</posx>
+                <posy>85</posy>
                 <width>32</width>
                 <height>32</height>
                 <texture>hint_filter.png</texture>
                 <aspectratio>keep</aspectratio>
             </control>
+            <control type="list" id="522">
+                <posx>133</posx>
+                <posy>134</posy>
+                <width>370</width>
+                <height>882</height>
+                <onleft>522</onleft>
+                <onright>522</onright>
+                <onup>521</onup>
+                <ondown>522</ondown>
+                <onback>9000</onback>
+                <scrolltime>0</scrolltime>
+                <visible>!String.IsEqual(Window.Property(panel_mode),groups)</visible>
+                <itemlayout width="370" height="63">
+                    <control type="image">
+                        <posx>0</posx>
+                        <posy>0</posy>
+                        <width>4</width>
+                        <height>61</height>
+                        <texture>white.png</texture>
+                        <colordiffuse>ff1e96e6</colordiffuse>
+                        <visible>String.IsEqual(ListItem.Property(playing),1)</visible>
+                    </control>
+                    <control type="label">
+                        <posx>19</posx>
+                        <posy>0</posy>
+                        <width>33</width>
+                        <height>61</height>
+                        <label>$INFO[ListItem.Property(number)]</label>
+                        <font>font12</font>
+                        <textcolor>ffcccccc</textcolor>
+                        <align>left</align>
+                        <aligny>center</aligny>
+                    </control>
+                    <control type="image">
+                        <posx>52</posx>
+                        <posy>2</posy>
+                        <width>67</width>
+                        <height>57</height>
+                        <texture>white.png</texture>
+                        <colordiffuse>ff2d3134</colordiffuse>
+                    </control>
+                    <control type="image">
+                        <posx>60</posx>
+                        <posy>10</posy>
+                        <width>51</width>
+                        <height>41</height>
+                        <aspectratio>keep</aspectratio>
+                        <texture>$INFO[ListItem.Property(logo)]</texture>
+                        <visible>!String.IsEmpty(ListItem.Property(logo))</visible>
+                    </control>
+                    <control type="label">
+                        <posx>52</posx>
+                        <posy>2</posy>
+                        <width>67</width>
+                        <height>57</height>
+                        <label>$INFO[ListItem.Property(initials)]</label>
+                        <font>font10</font>
+                        <textcolor>ffffffff</textcolor>
+                        <align>center</align>
+                        <aligny>center</aligny>
+                        <visible>String.IsEmpty(ListItem.Property(logo))</visible>
+                    </control>
+                    <control type="label">
+                        <posx>159</posx>
+                        <posy>0</posy>
+                        <width>199</width>
+                        <height>61</height>
+                        <label>$INFO[ListItem.Label]</label>
+                        <font>font12</font>
+                        <textcolor>ffcccccc</textcolor>
+                        <align>left</align>
+                        <aligny>center</aligny>
+                    </control>
+                </itemlayout>
+                <focusedlayout width="370" height="63">
+                    <control type="image">
+                        <posx>0</posx>
+                        <posy>0</posy>
+                        <width>370</width>
+                        <height>61</height>
+                        <texture>white.png</texture>
+                        <colordiffuse>ff1b2125</colordiffuse>
+                        <visible>!Control.HasFocus(522)</visible>
+                    </control>
+                    <control type="image">
+                        <posx>0</posx>
+                        <posy>0</posy>
+                        <width>370</width>
+                        <height>61</height>
+                        <texture>white.png</texture>
+                        <colordiffuse>ff126cb5</colordiffuse>
+                        <visible>Control.HasFocus(522)</visible>
+                    </control>
+                    <control type="image">
+                        <posx>0</posx>
+                        <posy>0</posy>
+                        <width>4</width>
+                        <height>61</height>
+                        <texture>white.png</texture>
+                        <colordiffuse>ff1e96e6</colordiffuse>
+                        <visible>String.IsEqual(ListItem.Property(playing),1) + !Control.HasFocus(522)</visible>
+                    </control>
+                    <control type="image">
+                        <posx>0</posx>
+                        <posy>0</posy>
+                        <width>4</width>
+                        <height>61</height>
+                        <texture>white.png</texture>
+                        <colordiffuse>ffffffff</colordiffuse>
+                        <visible>String.IsEqual(ListItem.Property(playing),1) + Control.HasFocus(522)</visible>
+                    </control>
+                    <control type="label">
+                        <posx>19</posx>
+                        <posy>0</posy>
+                        <width>33</width>
+                        <height>61</height>
+                        <label>$INFO[ListItem.Property(number)]</label>
+                        <font>font12</font>
+                        <textcolor>ffffffff</textcolor>
+                        <align>left</align>
+                        <aligny>center</aligny>
+                    </control>
+                    <control type="image">
+                        <posx>52</posx>
+                        <posy>2</posy>
+                        <width>67</width>
+                        <height>57</height>
+                        <texture>white.png</texture>
+                        <colordiffuse>ff2d3134</colordiffuse>
+                    </control>
+                    <control type="image">
+                        <posx>60</posx>
+                        <posy>10</posy>
+                        <width>51</width>
+                        <height>41</height>
+                        <aspectratio>keep</aspectratio>
+                        <texture>$INFO[ListItem.Property(logo)]</texture>
+                        <visible>!String.IsEmpty(ListItem.Property(logo))</visible>
+                    </control>
+                    <control type="label">
+                        <posx>52</posx>
+                        <posy>2</posy>
+                        <width>67</width>
+                        <height>57</height>
+                        <label>$INFO[ListItem.Property(initials)]</label>
+                        <font>font10</font>
+                        <textcolor>ffffffff</textcolor>
+                        <align>center</align>
+                        <aligny>center</aligny>
+                        <visible>String.IsEmpty(ListItem.Property(logo))</visible>
+                    </control>
+                    <control type="label">
+                        <posx>159</posx>
+                        <posy>0</posy>
+                        <width>199</width>
+                        <height>61</height>
+                        <label>$INFO[ListItem.Label]</label>
+                        <font>font12</font>
+                        <textcolor>ffffffff</textcolor>
+                        <align>left</align>
+                        <aligny>center</aligny>
+                    </control>
+                </focusedlayout>
+            </control>
             <control type="list" id="520">
-                <posx>150</posx>
-                <posy>120</posy>
-                <width>385</width>
-                <height>886</height>
+                <posx>133</posx>
+                <posy>134</posy>
+                <width>370</width>
+                <height>864</height>
                 <onleft>520</onleft>
                 <onright>520</onright>
-                <onup>520</onup>
+                <onup>521</onup>
                 <ondown>520</ondown>
                 <onback>9000</onback>
                 <scrolltime>0</scrolltime>
-                <itemlayout width="385" height="48">
+                <visible>String.IsEqual(Window.Property(panel_mode),groups)</visible>
+                <itemlayout width="370" height="48">
                     <control type="image">
                         <posx>0</posx>
                         <posy>0</posy>
                         <width>4</width>
                         <height>48</height>
                         <texture>white.png</texture>
-                        <colordiffuse>ff3a6ea5</colordiffuse>
+                        <colordiffuse>ff1e96e6</colordiffuse>
                         <visible>String.IsEqual(ListItem.Property(active),1)</visible>
                     </control>
                     <control type="label">
                         <posx>40</posx>
                         <posy>0</posy>
-                        <width>335</width>
+                        <width>318</width>
                         <height>48</height>
                         <label>$INFO[ListItem.Label]</label>
                         <font>font10</font>
@@ -1340,9 +1520,9 @@
                         <visible>!String.IsEqual(ListItem.Property(kind),provider)</visible>
                     </control>
                     <control type="label">
-                        <posx>12</posx>
+                        <posx>21</posx>
                         <posy>0</posy>
-                        <width>363</width>
+                        <width>309</width>
                         <height>48</height>
                         <label>$INFO[ListItem.Label]</label>
                         <font>font10</font>
@@ -1352,9 +1532,9 @@
                         <visible>String.IsEqual(ListItem.Property(kind),provider)</visible>
                     </control>
                     <control type="label">
-                        <posx>345</posx>
+                        <posx>330</posx>
                         <posy>0</posy>
-                        <width>30</width>
+                        <width>28</width>
                         <height>48</height>
                         <label>+</label>
                         <font>font10</font>
@@ -1364,9 +1544,9 @@
                         <visible>String.IsEqual(ListItem.Property(kind),provider) + String.IsEqual(ListItem.Property(collapsed),1)</visible>
                     </control>
                     <control type="label">
-                        <posx>345</posx>
+                        <posx>330</posx>
                         <posy>0</posy>
-                        <width>30</width>
+                        <width>28</width>
                         <height>48</height>
                         <label>-</label>
                         <font>font10</font>
@@ -1376,29 +1556,38 @@
                         <visible>String.IsEqual(ListItem.Property(kind),provider) + String.IsEqual(ListItem.Property(collapsed),0)</visible>
                     </control>
                 </itemlayout>
-                <focusedlayout width="385" height="48">
+                <focusedlayout width="370" height="48">
                     <control type="image">
                         <posx>0</posx>
                         <posy>0</posy>
-                        <width>385</width>
+                        <width>370</width>
                         <height>48</height>
                         <texture>white.png</texture>
-                        <colordiffuse>ff2a2a2a</colordiffuse>
+                        <colordiffuse>ff1b2125</colordiffuse>
                         <visible>!Control.HasFocus(520)</visible>
                     </control>
                     <control type="image">
                         <posx>0</posx>
                         <posy>0</posy>
-                        <width>385</width>
+                        <width>370</width>
                         <height>48</height>
                         <texture>white.png</texture>
-                        <colordiffuse>ff3a6ea5</colordiffuse>
+                        <colordiffuse>ff126cb5</colordiffuse>
                         <visible>Control.HasFocus(520)</visible>
+                    </control>
+                    <control type="image">
+                        <posx>0</posx>
+                        <posy>0</posy>
+                        <width>4</width>
+                        <height>48</height>
+                        <texture>white.png</texture>
+                        <colordiffuse>ffffffff</colordiffuse>
+                        <visible>String.IsEqual(ListItem.Property(active),1)</visible>
                     </control>
                     <control type="label">
                         <posx>40</posx>
                         <posy>0</posy>
-                        <width>335</width>
+                        <width>318</width>
                         <height>48</height>
                         <label>$INFO[ListItem.Label]</label>
                         <font>font10</font>
@@ -1408,9 +1597,9 @@
                         <visible>!String.IsEqual(ListItem.Property(kind),provider)</visible>
                     </control>
                     <control type="label">
-                        <posx>12</posx>
+                        <posx>21</posx>
                         <posy>0</posy>
-                        <width>363</width>
+                        <width>309</width>
                         <height>48</height>
                         <label>$INFO[ListItem.Label]</label>
                         <font>font10</font>
@@ -1420,9 +1609,9 @@
                         <visible>String.IsEqual(ListItem.Property(kind),provider)</visible>
                     </control>
                     <control type="label">
-                        <posx>345</posx>
+                        <posx>330</posx>
                         <posy>0</posy>
-                        <width>30</width>
+                        <width>28</width>
                         <height>48</height>
                         <label>+</label>
                         <font>font10</font>
@@ -1432,9 +1621,9 @@
                         <visible>String.IsEqual(ListItem.Property(kind),provider) + String.IsEqual(ListItem.Property(collapsed),1)</visible>
                     </control>
                     <control type="label">
-                        <posx>345</posx>
+                        <posx>330</posx>
                         <posy>0</posy>
-                        <width>30</width>
+                        <width>28</width>
                         <height>48</height>
                         <label>-</label>
                         <font>font10</font>

@@ -2818,7 +2818,7 @@ def test_skin_pins_rail_and_channel_list_horizontal_navigation_to_self():
         control_id = control.get('id')
         if control_id is not None:
             controls_by_id[control_id] = control
-    for control_id in ('601', '602', '603', '500', '520'):
+    for control_id in ('601', '602', '603', '500', '520', '521', '522'):
         control = controls_by_id[control_id]
         assert control.find('onleft').text == control_id
         assert control.find('onright').text == control_id
@@ -2831,7 +2831,41 @@ def test_skin_panel_is_permanent_with_no_open_state():
     assert 'panel_open' not in xml_text
     tree = ET.parse(_SKIN_XML)
     ids = {c.get('id') for c in tree.getroot().iter('control') if c.get('id') is not None}
-    assert {'520'} <= ids
+    assert {'520', '521', '522'} <= ids
+
+
+def _skin_ids():
+    return {c.get('id'): c for c in ET.parse(_SKIN_XML).getroot().iter('control') if c.get('id')}
+
+
+def _xy_wh(control):
+    return tuple(int(control.findtext(tag)) for tag in ('posx', 'posy', 'width', 'height'))
+
+
+def test_skin_channel_panel_header_shows_filter_and_moves_down_into_the_shown_list():
+    header = _skin_ids()[str(win_guide.PANEL_HEADER_ID)]
+    assert header.get('type') == 'button'
+    assert header.findtext('label') == '$INFO[Window.Property(guide_filter)]'
+    assert _xy_wh(header) == (win_guide._PANEL_X, 69, win_guide._PANEL_WIDTH, 65)
+    downs = [(d.get('condition'), d.text) for d in header.findall('ondown')]
+    assert downs == [('String.IsEqual(Window.Property(panel_mode),groups)', '520'), (None, '522')]
+
+
+def test_skin_channel_rows_and_groups_list_share_the_rect_and_switch_on_panel_mode():
+    ids = _skin_ids()
+    rows = ids[str(win_guide.PANEL_CHANNELS_ID)]
+    groups = ids[str(win_guide.PANEL_LIST_ID)]
+    for control in (rows, groups):
+        x, y, width, _height = _xy_wh(control)
+        assert (x, y, width) == (win_guide._PANEL_X, 134, win_guide._PANEL_WIDTH)
+        assert control.findtext('onup') == str(win_guide.PANEL_HEADER_ID)
+    assert rows.findtext('visible') == '!String.IsEqual(Window.Property(panel_mode),groups)'
+    assert groups.findtext('visible') == 'String.IsEqual(Window.Property(panel_mode),groups)'
+    assert rows.find('itemlayout').get('height') == '63'
+    text = ET.tostring(rows, encoding='unicode')
+    for needle in ('ListItem.Property(number)', 'ListItem.Property(initials)', 'ListItem.Property(logo)',
+                   'ListItem.Property(playing)', 'ff2d3134', 'ff126cb5', 'ff1e96e6'):
+        assert needle in text
 
 
 def test_focus_channel_id_outside_filtered_rows_defaults_to_first_row(tmp_path):
