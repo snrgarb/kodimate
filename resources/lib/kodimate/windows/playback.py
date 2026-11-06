@@ -137,6 +137,7 @@ class PlaybackWindow(xbmcgui.WindowXML):
         self._seek_timer = None
         self._seek_stepper = None
         self._screensaver_inhibited = False
+        self._initialised = False
         if self.osd_position is None:
             self.osd_position = self._addon_setting_string('osd_position', 'top')
         if self.osd_position != 'bottom':
@@ -176,6 +177,13 @@ class PlaybackWindow(xbmcgui.WindowXML):
         return window
 
     def onInit(self):
+        # Kodi runs onInit again each time this window is activated anew
+        # (e.g. a second Kodimate launch bringing it back to the front):
+        # one Playback Session and one progress thread per window, ever.
+        ipc.publish_current_window()
+        if self._initialised:
+            return
+        self._initialised = True
         if self.player is None:
             self.player = player_module.get_player()
         if self.probe is None:
@@ -356,6 +364,42 @@ class PlaybackWindow(xbmcgui.WindowXML):
     def on_ended(self):
         self._on_player_stop_or_end(is_ended=True)
 
+    def on_external_stop(self, cause='stop'):
+        """A stop Kodimate did not request, or another add-on's playback
+        (`KodimatePlayer`, issue #77): the Playback Session ends and the
+        window shows 'stopped'."""
+        with self._lock:
+            log.debug('Playback external stop callback: cause={0} pending={1}'.format(
+                cause, self._pending_transition is not None
+            ))
+            awaiting_own_stop = (
+                self._pending_transition is not None
+                or self._awaiting_upnext_stop_target is not _NO_UPNEXT_TARGET
+            )
+            if cause == 'stop' and (awaiting_own_stop or (
+                    self.catchup and self._playing and not self._upnext and self._near_catchup_end())):
+                # Kodimate already stopped the outgoing session, so this is
+                # the answer to that stop; or a Catch-up programme reaching
+                # its end. Both keep their existing handling.
+                self._on_player_stop_or_end(is_ended=False)
+                return
+            self._cancel_pending_transition()
+            self._awaiting_upnext_stop_target = _NO_UPNEXT_TARGET
+            self._cancel_upnext_fallback_timer()
+            self._cancel_upnext()
+            self._reset_transient_playback_state()
+            if awaiting_own_stop:
+                # Foreign playback took the player while Kodimate was
+                # between sessions: the deferred one is dropped above.
+                self._playing = False
+                self.setProperty('state', 'stopped')
+                self.setProperty('status_text', '')
+                self._show_bar(arm_hide=False)
+                return
+            session = self.session
+        if session is not None:
+            session.on_external_stop(cause)
+
     def _on_player_stop_or_end(self, is_ended):
         with self._lock:
             log.debug(
@@ -522,7 +566,7 @@ class PlaybackWindow(xbmcgui.WindowXML):
             self.setProperty('status_text', addon.getLocalizedString(_STR_CONNECTING))
         elif state == 'reconnecting':
             self.setProperty('status_text', addon.getLocalizedString(_STR_RECONNECTING))
-        elif state == 'playing':
+        elif state in ('playing', 'stopped'):
             self.setProperty('status_text', '')
         elif state == 'failed':
             string_id = _REASON_STRINGS.get(reason, _STR_UNAVAILABLE)
@@ -1516,6 +1560,16 @@ class PlaybackWindow(xbmcgui.WindowXML):
         self.close()
 
     def close(self):
+        # Never leave a Playback Session or a deferred transition running
+        # behind a closed window: either would keep reconnecting / start a
+        # new stream with nothing on screen (issue #77).
+        self._cancel_pending_transition()
+        self._awaiting_upnext_stop_target = _NO_UPNEXT_TARGET
+        session = self.session
+        if session is not None and session.state in _ALIVE_STATES:
+            session.abort()
+        if self.player is not None:
+            self.player.detach(self)
         if getattr(self, '_watcher', None) is not None:
             self._watcher.stop()
         if self._stop_event is not None:

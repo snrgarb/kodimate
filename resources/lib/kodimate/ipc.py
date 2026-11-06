@@ -3,6 +3,9 @@
 
 See docs/design/refresh-ipc.md for the property contract.
 """
+import threading
+import time
+
 import xbmc
 import xbmcgui
 
@@ -125,3 +128,97 @@ class PendingRequests(object):
                 expired.append(key)
                 del self._pending[key]
         return expired
+
+
+# -- single running script (issue #77) ----------------------------------------
+#
+# Every `RunAddon(script.kodimate)` starts a new Python interpreter, so only
+# Window(10000) properties are shared between two launches. The running
+# script holds `instance` = "<token>;<heartbeat epoch>", refreshed by a
+# heartbeat thread; a value older than INSTANCE_STALE_SECONDS belongs to a
+# script that died without releasing it. `front_window` is the id of the
+# Kodimate window currently on screen, for a second launch to bring forward.
+
+INSTANCE_STALE_SECONDS = 30
+INSTANCE_HEARTBEAT_SECONDS = 5
+_INSTANCE_KEY = _PREFIX + 'instance'
+_FRONT_WINDOW_KEY = _PREFIX + 'front_window'
+
+
+class InstanceLock(object):
+    def __init__(self, token, clock=None, window=None, heartbeat_seconds=INSTANCE_HEARTBEAT_SECONDS):
+        self._token = token
+        self._clock = clock or time.time
+        self._window = window
+        self._heartbeat_seconds = heartbeat_seconds
+        self._stop = threading.Event()
+        self._thread = None
+
+    def _win(self):
+        return self._window or _default_window()
+
+    def _holder(self):
+        raw = self._win().getProperty(_INSTANCE_KEY)
+        token, _, beat = raw.partition(';')
+        try:
+            return token, float(beat)
+        except ValueError:
+            return None, None
+
+    def _write(self):
+        self._win().setProperty(_INSTANCE_KEY, '{0};{1}'.format(self._token, int(self._clock())))
+
+    def acquire(self):
+        """True when this launch may run; False while another live Kodimate
+        script holds the lock."""
+        token, beat = self._holder()
+        if token and token != self._token and self._clock() - beat < INSTANCE_STALE_SECONDS:
+            return False
+        self._write()
+        # Two launches racing on an empty lock: the last writer wins and
+        # the other one backs off.
+        return self._holder()[0] == self._token
+
+    def heartbeat(self):
+        if self._holder()[0] == self._token:
+            self._write()
+
+    def start_heartbeat(self):
+        self._thread = threading.Thread(target=self._heartbeat_loop, name='kodimate-instance-heartbeat')
+        self._thread.daemon = True
+        self._thread.start()
+
+    def _heartbeat_loop(self):
+        while not self._stop.wait(self._heartbeat_seconds):
+            self.heartbeat()
+
+    def release(self):
+        self._stop.set()
+        if self._thread is not None and self._thread is not threading.current_thread():
+            self._thread.join(5.0)
+        if self._holder()[0] == self._token:
+            window = self._win()
+            window.setProperty(_INSTANCE_KEY, '')
+            window.setProperty(_FRONT_WINDOW_KEY, '')
+
+
+def publish_front_window(window_id, window=None):
+    (window or _default_window()).setProperty(_FRONT_WINDOW_KEY, str(window_id))
+
+
+def publish_current_window(window=None):
+    """Called from a Kodimate window's onInit: it is the one on screen."""
+    try:
+        publish_front_window(xbmcgui.getCurrentWindowId(), window=window)
+    except Exception:
+        pass
+
+
+def bring_to_front(window=None, execute=None):
+    """Second launch: activate the running script's window instead of
+    starting another one. False when no window id is published."""
+    window_id = (window or _default_window()).getProperty(_FRONT_WINDOW_KEY)
+    if not window_id:
+        return False
+    (execute or xbmc.executebuiltin)('ActivateWindow({0})'.format(window_id))
+    return True

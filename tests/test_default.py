@@ -28,6 +28,8 @@ def _stub(monkeypatch, default, name):
 
 @pytest.fixture
 def default_module(tmp_path, monkeypatch):
+    import xbmcgui
+    xbmcgui._window_properties.pop(10000, None)
     default = _load_default()
     monkeypatch.setattr(default.xbmcvfs, 'translatePath', lambda path: str(tmp_path))
     monkeypatch.setattr(default.xbmcaddon.Addon, 'getSettingBool', lambda self, key: False)
@@ -70,6 +72,101 @@ def test_enabled_provider_autoplay_off_opens_guide_only(default_module, monkeypa
 
     assert providers_calls == []
     assert len(guide_calls) == 1
+
+
+# -- issue #77: one running Kodimate script, so one Playback Session ---------
+
+def _home():
+    import xbmcgui
+    return xbmcgui.Window(10000)
+
+
+def _enabled_provider(tmp_path):
+    from kodimate import db
+    conn = db.open_db(str(tmp_path / 'kodimate.db'))
+    conn.execute("INSERT INTO provider (kind, name, enabled, sort_order) VALUES ('m3u', 'P', 1, 0)")
+    conn.commit()
+    conn.close()
+
+
+def test_second_launch_while_running_opens_nothing_and_brings_the_running_one_forward(
+        default_module, monkeypatch, tmp_path):
+    import time
+    import xbmc
+    _enabled_provider(tmp_path)
+    _home().setProperty('script.kodimate.instance', 'other;{0}'.format(int(time.time())))
+    _home().setProperty('script.kodimate.front_window', '13005')
+    xbmc.executebuiltin_calls[:] = []
+    playback_calls = _stub(monkeypatch, default_module, 'PlaybackWindow')
+    guide_calls = _stub(monkeypatch, default_module, 'GuideWindow')
+    providers_calls = _stub(monkeypatch, default_module, 'ProvidersWindow')
+    monkeypatch.setattr(default_module.xbmcaddon.Addon, 'getSettingBool', lambda self, key: True)
+    monkeypatch.setattr(sys, 'argv', ['default.py'])
+
+    default_module.run()
+
+    assert playback_calls == [] and guide_calls == [] and providers_calls == []
+    assert xbmc.executebuiltin_calls == ['ActivateWindow(13005)']
+    assert _home().getProperty('script.kodimate.instance').startswith('other;')
+
+
+def test_launch_holds_the_lock_while_running_and_releases_it_on_exit(default_module, monkeypatch):
+    seen = []
+
+    class _Guide(object):
+        @classmethod
+        def open(cls, **kwargs):
+            seen.append(_home().getProperty('script.kodimate.instance'))
+
+    monkeypatch.setattr(default_module, 'GuideWindow', _Guide)
+    _stub(monkeypatch, default_module, 'ProvidersWindow')
+    monkeypatch.setattr(sys, 'argv', ['default.py'])
+
+    default_module.run()
+
+    assert seen and seen[0]
+    assert _home().getProperty('script.kodimate.instance') == ''
+
+
+def test_lock_is_released_when_a_window_raises(default_module, monkeypatch):
+    class _Boom(object):
+        @classmethod
+        def open(cls, **kwargs):
+            raise RuntimeError('boom')
+
+    monkeypatch.setattr(default_module, 'GuideWindow', _Boom)
+    _stub(monkeypatch, default_module, 'ProvidersWindow')
+    monkeypatch.setattr(sys, 'argv', ['default.py'])
+
+    with pytest.raises(RuntimeError):
+        default_module.run()
+
+    assert _home().getProperty('script.kodimate.instance') == ''
+
+
+def test_a_stale_lock_from_a_dead_script_does_not_block_a_launch(default_module, monkeypatch):
+    _home().setProperty('script.kodimate.instance', 'dead;1')
+    guide_calls = _stub(monkeypatch, default_module, 'GuideWindow')
+    _stub(monkeypatch, default_module, 'ProvidersWindow')
+    monkeypatch.setattr(sys, 'argv', ['default.py'])
+
+    default_module.run()
+
+    assert len(guide_calls) == 1
+
+
+def test_providers_arg_from_settings_still_opens_while_kodimate_runs(default_module, monkeypatch):
+    # Settings > Manage providers is RunScript(script.kodimate,providers),
+    # usually launched from inside the running Kodimate (Icon rail Settings).
+    import time
+    _home().setProperty('script.kodimate.instance', 'other;{0}'.format(int(time.time())))
+    providers_calls = _stub(monkeypatch, default_module, 'ProvidersWindow')
+    monkeypatch.setattr(sys, 'argv', ['default.py', 'providers'])
+
+    default_module.run()
+
+    assert len(providers_calls) == 1
+    assert _home().getProperty('script.kodimate.instance').startswith('other;')
 
 
 def test_missing_strings_shows_restart_dialog_and_opens_no_window(default_module, monkeypatch, strings_missing):

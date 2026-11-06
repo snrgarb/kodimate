@@ -329,7 +329,7 @@ def test_catchup_drop_reconnects_with_same_offset_as_attempt1():
     session.on_av_started()
     clock.advance(30)  # elapsed time while playing must not shift the offset
 
-    session.on_stopped()  # drop past 5s -> reconnecting
+    session.on_ended()  # drop past 5s -> reconnecting
 
     assert state.calls[-1] == ('reconnecting', None)
     plays_before = len(player.plays)
@@ -351,13 +351,13 @@ def test_catchup_reconnect_exhaustion_fails_catchup_unavailable():
     session.start()
     session.on_av_started()
     clock.advance(10)
-    session.on_stopped()
+    session.on_ended()
     scheduler.advance(0)
-    session.on_stopped()
+    session.on_ended()
     scheduler.advance(3)
-    session.on_stopped()
+    session.on_ended()
     scheduler.advance(6)
-    session.on_stopped()
+    session.on_ended()
 
     assert state.calls[-1] == ('failed', 'catchup_unavailable')
 
@@ -573,7 +573,7 @@ def test_drop_under_5s_after_av_start_is_start_failure_with_probe():
     session.on_av_started()
     clock.advance(2)
 
-    session.on_stopped()
+    session.on_ended()
 
     assert probe.calls  # probe ran
     assert state.calls[-1] == ('connecting', None)
@@ -588,7 +588,7 @@ def test_drop_after_5s_enters_reconnecting_with_backoff_and_no_probe():
     session.on_av_started()
     clock.advance(10)
 
-    session.on_stopped()
+    session.on_ended()
 
     assert state.calls[-1] == ('reconnecting', None)
     assert probe.calls == []
@@ -599,16 +599,16 @@ def test_drop_after_5s_enters_reconnecting_with_backoff_and_no_probe():
     assert len(player.plays) == plays_before + 1
 
     # That reconnect attempt also fails to start -> scheduled at +3s
-    session.on_stopped()
+    session.on_ended()
     scheduler.advance(3)
     assert len(player.plays) == plays_before + 2
 
     # Third attempt at +6s also fails -> Failed unavailable
-    session.on_stopped()
+    session.on_ended()
     scheduler.advance(6)
     assert len(player.plays) == plays_before + 3
 
-    session.on_stopped()
+    session.on_ended()
 
     assert state.calls[-1] == ('failed', 'unavailable')
     assert probe.calls == []
@@ -621,7 +621,7 @@ def test_reconnect_success_returns_to_playing():
     session.start()
     session.on_av_started()
     clock.advance(10)
-    session.on_stopped()
+    session.on_ended()
     scheduler.advance(0)
 
     session.on_av_started()
@@ -872,7 +872,7 @@ def test_live_reconnect_attempt_carries_timeshift_properties():
     session.on_av_started()
     clock.advance(10)
 
-    session.on_stopped()
+    session.on_ended()
     scheduler.advance(0)
 
     assert len(player.plays) == 2
@@ -909,7 +909,7 @@ def test_live_native_reconnect_attempt_stays_native():
     session.on_av_started()
     clock.advance(10)
 
-    session.on_stopped()
+    session.on_ended()
     scheduler.advance(0)
 
     assert len(player.plays) == 2
@@ -1116,7 +1116,7 @@ def test_reconnect_attempt_calls_resolver_again():
     session.start()
     session.on_av_started()
     clock.advance(10)
-    session.on_stopped()  # drop past 5s -> reconnecting
+    session.on_ended()  # drop past 5s -> reconnecting
     scheduler.advance(0)
 
     assert len(resolver.calls) == 2
@@ -1157,3 +1157,145 @@ def test_catchup_without_inputstream_plays_catchup_url_natively():
 
     assert '/timeshift/' in player.plays[0][0]
     assert player.properties[0] == {}
+
+
+# -- issue #77: an external stop ends the Playback Session; a Drop reconnects --
+
+def _playing_session(**kwargs):
+    parts = _session(_m3u_snapshot(), **kwargs)
+    session, player, scheduler, clock = parts[0], parts[1], parts[2], parts[3]
+    session.start()
+    session.on_av_started()
+    clock.advance(10)
+    return parts
+
+
+def test_external_stop_while_playing_ends_session_without_reconnect_attempts():
+    session, player, scheduler, clock, probe, logger, state, persist = _playing_session()
+    plays_before = len(player.plays)
+
+    session.on_external_stop()
+
+    assert state.calls[-1] == ('stopped', None)
+    assert session.state == 'stopped'
+    for _ in range(10):
+        clock.advance(10)
+        scheduler.advance(10)
+    assert len(player.plays) == plays_before
+    assert probe.calls == []
+    assert player.stop_calls == 0  # it is already stopped; nothing of ours to stop
+    assert any('external stop' in line for line in logger.info_lines)
+
+
+def test_external_stop_while_connecting_cancels_the_start_timer():
+    session, player, scheduler, clock, probe, logger, state, persist = _session(_m3u_snapshot())
+    session.start()
+
+    session.on_external_stop()
+    clock.advance(30)
+    scheduler.advance(30)
+
+    assert state.calls[-1] == ('stopped', None)
+    assert len(player.plays) == 1
+    assert probe.calls == []
+
+
+def test_external_stop_while_waiting_for_a_reconnect_attempt_cancels_it():
+    session, player, scheduler, clock, probe, logger, state, persist = _playing_session()
+    session.on_ended()  # Drop -> reconnecting, attempt 1 scheduled at +0s
+    assert state.calls[-1] == ('reconnecting', None)
+    plays_before = len(player.plays)
+
+    session.on_external_stop()
+    scheduler.advance(0)
+    scheduler.advance(30)
+
+    assert state.calls[-1] == ('stopped', None)
+    assert len(player.plays) == plays_before
+
+
+def test_callbacks_after_an_external_stop_are_ignored():
+    session, player, scheduler, clock, probe, logger, state, persist = _playing_session()
+    session.on_external_stop()
+    calls_before = list(state.calls)
+
+    session.on_ended()
+    session.on_error()
+    session.on_av_started()
+    session.on_external_stop()
+    scheduler.advance(30)
+
+    assert state.calls == calls_before
+    assert len(player.plays) == 1
+
+
+def test_foreign_playback_ends_session_and_leaves_the_other_playback_alone():
+    session, player, scheduler, clock, probe, logger, state, persist = _playing_session()
+    session.on_ended()  # Drop -> waiting for reconnect attempt 1
+    plays_before = len(player.plays)
+    stops_before = player.stop_calls
+
+    session.on_external_stop('foreign')
+    scheduler.advance(30)
+
+    assert state.calls[-1] == ('stopped', None)
+    assert len(player.plays) == plays_before
+    assert player.stop_calls == stops_before
+    assert any('foreign playback' in line for line in logger.info_lines)
+
+
+def test_drop_by_stream_end_still_reconnects():
+    session, player, scheduler, clock, probe, logger, state, persist = _playing_session()
+
+    session.on_ended()
+    scheduler.advance(0)
+
+    assert state.calls[-1] == ('reconnecting', None)
+    assert len(player.plays) == 2
+
+
+def test_drop_by_error_still_retries():
+    session, player, scheduler, clock, probe, logger, state, persist = _playing_session(
+        probe_results=[200],
+    )
+
+    session.on_error()
+
+    assert len(player.plays) == 2
+    assert state.calls[-1] == ('connecting', None)
+
+
+def test_late_stop_callback_of_a_timed_out_start_attempt_does_not_fail_the_next_one():
+    # Kodimate stops attempt 1 on the 30s start timeout; Kodi's
+    # onPlayBackStopped for that stop arrives after attempt 2 already began.
+    session, player, scheduler, clock, probe, logger, state, persist = _session(
+        _m3u_snapshot(), probe_results=[200],
+    )
+    session.start()
+    clock.advance(30)
+    scheduler.advance(30)
+    assert len(player.plays) == 2
+
+    session.on_stopped()
+
+    assert state.calls[-1] == ('connecting', None)
+    session.on_av_started()
+    assert state.calls[-1] == ('playing', None)
+
+
+def test_late_stop_callback_while_waiting_to_reconnect_does_not_schedule_a_second_attempt():
+    session, player, scheduler, clock, probe, logger, state, persist = _playing_session()
+    session.on_ended()  # Drop
+    scheduler.advance(0)  # reconnect attempt 1 plays
+    assert len(player.plays) == 2
+    clock.advance(30)
+    scheduler.advance(30)  # its start timeout: Kodimate stops it, attempt 2 due at +3s
+
+    session.on_stopped()  # Kodi's callback for that stop, arriving late
+    scheduler.advance(3)
+    assert len(player.plays) == 3
+    session.on_av_started()
+    scheduler.advance(60)
+
+    assert len(player.plays) == 3
+    assert session.state == 'playing'
