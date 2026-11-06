@@ -264,3 +264,65 @@ def test_callbacks_are_forwarded_without_the_player_lock_held():
     worker.join(2.0)
 
     assert not worker.is_alive()
+
+
+
+# -- another add-on's item replacing Kodimate's --------------------------------
+
+def test_an_end_for_our_item_while_another_addons_item_plays_is_an_external_stop():
+    p, target = _attached_player(playing_file='plugin://plugin.video.other/play/1')
+    p.play('http://edge.example/1.ts')
+    p.onPlayBackStarted()
+
+    p.onPlayBackEnded()
+
+    assert target.events == ['external:other_addon']
+
+
+def test_an_end_with_nothing_else_playing_is_still_an_end():
+    p, target = _attached_player(playing_file='')
+    p.play('http://edge.example/1.ts')
+    p.onPlayBackStarted()
+
+    p.onPlayBackEnded()
+
+    assert target.events == ['ended']
+
+
+def test_an_end_while_kodi_still_reports_our_own_item_is_still_an_end():
+    p, target = _attached_player(playing_file='http://edge.example/1.ts|User-Agent=UA')
+    p.play('http://edge.example/1.ts', headers={'User-Agent': 'UA'})
+    p.onPlayBackStarted()
+
+    p.onPlayBackEnded()
+
+    assert target.events == ['ended']
+
+
+def test_playing_other_item_after_another_addon_started_until_kodimate_plays_again():
+    p, target = _attached_player()
+    p.play('http://edge.example/1.ts')
+    p.onPlayBackStarted()
+    assert p.playing_other_item() is False
+
+    p.getPlayingFile = lambda: 'plugin://plugin.video.other/play/1'
+    p.onPlayBackStarted()  # another add-on's item
+    p.getPlayingFile = lambda: ''  # e.g. between its items
+    assert p.playing_other_item() is True
+
+    p.play('http://edge.example/1.ts')
+    assert p.playing_other_item() is False
+
+
+def test_kodimate_never_stops_another_addons_playback(monkeypatch):
+    import xbmc
+    kodi_stops = []
+    monkeypatch.setattr(xbmc.Player, 'stop', lambda self: kodi_stops.append(1))
+    p, target = _attached_player(playing_file='plugin://plugin.video.other/play/1')
+    p.play('http://edge.example/1.ts')
+    p.onPlayBackStarted()
+    p.onPlayBackStarted()  # another add-on's item
+
+    p.stop()
+
+    assert kodi_stops == []

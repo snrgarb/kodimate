@@ -11,7 +11,10 @@ Kodi's onPlayBackStopped is forwarded as `on_stopped()` only when it answers a
 `stop()` Kodimate made on an item that was still open, and as
 `on_external_stop('stop')` otherwise (Kodi's own Stop, JSON-RPC
 `Player.Stop`); an onPlayBackStarted for an item Kodimate did not ask to play
-is `on_external_stop('other_addon')`.
+is `on_external_stop('other_addon')`. Kodi can report Kodimate's item replaced
+by another add-on's as onPlayBackEnded: while the player holds another
+add-on's item that is `on_external_stop('other_addon')` too, never a Drop, and
+Kodimate never stops another add-on's playback.
 """
 import threading
 import time
@@ -48,6 +51,8 @@ class KodimatePlayer(xbmc.Player):
         self._stop_requests = []
         self._awaiting_start = False
         self._target = None
+        # Another add-on's item started since Kodimate's last play().
+        self._other_addon_started = False
         # Guards the bookkeeping above, shared by Kodi's callback thread and
         # the session's timer threads. Never held while calling into Kodi
         # or forwarding to the attached session.
@@ -74,6 +79,7 @@ class KodimatePlayer(xbmc.Player):
             self._target = target
             self._item_open = True
             self._awaiting_start = True
+            self._other_addon_started = False
         # windowed=True: the video renders into our own WindowXML's
         # videowindow control rather than switching Kodi to its
         # fullscreenvideo window, so none of Kodi's own player OSD dialogs
@@ -82,6 +88,10 @@ class KodimatePlayer(xbmc.Player):
 
     def stop(self):
         with self._state_lock:
+            if self._other_addon_started:
+                # The player belongs to another add-on now: Kodimate's item
+                # is already gone and its playback is not ours to stop.
+                return
             if self._item_open:
                 self._stop_requests.append(self.clock())
             self._item_open = False
@@ -110,12 +120,29 @@ class KodimatePlayer(xbmc.Player):
             target = self._target
         return bool(playing) and _strip_pipe(playing) == _strip_pipe(target)
 
+    def playing_other_item(self):
+        """True while the player holds an item Kodimate did not play: another
+        add-on's playback started since Kodimate's last play(), or Kodi
+        reports a playing file that is not Kodimate's (getPlayingFile, a Kodi
+        call: timer threads ask it before taking the session lock)."""
+        with self._state_lock:
+            if self._other_addon_started:
+                return True
+            target = self._target
+        try:
+            playing = self.getPlayingFile()
+        except Exception:
+            return False
+        return bool(playing) and _strip_pipe(playing) != _strip_pipe(target)
+
     def onPlayBackStarted(self):
         with self._state_lock:
             awaiting_start = self._awaiting_start
             self._awaiting_start = False
         if awaiting_start or self._playing_own_item():
             return
+        with self._state_lock:
+            self._other_addon_started = True
         session = self._session
         if session is not None:
             session.on_external_stop('other_addon')
@@ -155,8 +182,15 @@ class KodimatePlayer(xbmc.Player):
         with self._state_lock:
             self._item_open = False
             self._awaiting_start = False
+        other_addon = self.playing_other_item()
         session = self._session
-        if session is not None:
+        if session is None:
+            return
+        if other_addon:
+            # Kodimate's item was replaced by another add-on's: an external
+            # stop, not a Drop to reconnect over the other playback.
+            session.on_external_stop('other_addon')
+        else:
             session.on_ended()
 
 

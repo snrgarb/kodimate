@@ -13,6 +13,9 @@ class FakePlayer(object):
         # What isPlaying() reports; the stall tests flip it to model Kodi
         # still tearing the old stream down after stop().
         self.playing = False
+        # What playing_other_item() reports: another add-on's item now has
+        # the player (KodimatePlayer.playing_other_item).
+        self.other_playing = False
 
     def play(self, url, headers, mime_type=None, properties=None):
         self.plays.append((url, headers))
@@ -24,6 +27,9 @@ class FakePlayer(object):
 
     def isPlaying(self):
         return self.playing
+
+    def playing_other_item(self):
+        return self.other_playing
 
 
 class FakeScheduler(object):
@@ -1773,3 +1779,33 @@ def test_stop_wait_reports_whether_the_callback_arrived():
     wait.confirm()
 
     assert wait.callback_seen
+
+
+# -- another add-on's item replacing ours (Kodi may report onPlayBackEnded,
+# not Stopped, for the replaced item) -------------------------------------------
+
+def test_an_end_while_another_addons_item_has_the_player_is_not_a_drop():
+    session, player, scheduler, clock, probe, logger, state, persist = _playing_session()
+    player.other_playing = True
+    stops_before = player.stop_calls
+
+    session.on_ended()
+    scheduler.advance(0)
+    scheduler.advance(30)
+
+    assert state.calls[-1] == ('stopped', None)
+    assert ('reconnecting', None) not in state.calls
+    assert player.stop_calls == stops_before
+    assert len(player.plays) == 1
+
+
+def test_a_reconnect_attempt_due_after_another_addon_took_the_player_opens_nothing():
+    session, player, scheduler, clock, probe, logger, state, persist = _playing_session()
+    session.on_ended()  # a real Drop; Reconnect Attempt 1 scheduled
+    player.other_playing = True  # another add-on starts before it fires
+
+    scheduler.advance(0)
+    scheduler.advance(30)
+
+    assert state.calls[-1] == ('stopped', None)
+    assert len(player.plays) == 1

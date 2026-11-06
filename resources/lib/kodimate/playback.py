@@ -432,21 +432,24 @@ class PlaybackSession(object):
                 wait.confirm()
                 self.logger.debug('Playback external stop during stop wait: taken as stop confirmed')
                 return
-            self._cancel_start_timer()
-            self._cancel_reconnect_timer()
-            self._cancel_stall_watchdog()
-            self._cancel_stop_wait()
-            self.logger.log(
-                'Playback session ended: {0} channel={1} provider={2} state={3}'.format(
-                    'another add-on started playback' if cause == 'other_addon' else 'external stop',
-                    self.snapshot['channel_key'], self.snapshot['provider_id'], self.state,
-                )
+            self._end_externally(cause)
+
+    def _end_externally(self, cause):
+        self._cancel_start_timer()
+        self._cancel_reconnect_timer()
+        self._cancel_stall_watchdog()
+        self._cancel_stop_wait()
+        self.logger.log(
+            'Playback session ended: {0} channel={1} provider={2} state={3}'.format(
+                'another add-on started playback' if cause == 'other_addon' else 'external stop',
+                self.snapshot['channel_key'], self.snapshot['provider_id'], self.state,
             )
-            self._alive = False
-            self._phase = None
-            self.state = 'stopped'
-            self.reason = None
-            self.on_state('stopped', None)
+        )
+        self._alive = False
+        self._phase = None
+        self.state = 'stopped'
+        self.reason = None
+        self.on_state('stopped', None)
 
     def on_ended(self):
         with self._lock:
@@ -504,6 +507,7 @@ class PlaybackSession(object):
                 self._stop_then(self._start_attempt_failed)
 
     def _reconnect_fire(self, attempt_number):
+        other_addon = self.player.playing_other_item()  # Kodi call, lock not held
         with self._lock:
             self.logger.debug('Playback timer: reconnect attempt {0}'.format(attempt_number))
             # Only the most recently scheduled Attempt may fire: a timer
@@ -513,6 +517,11 @@ class PlaybackSession(object):
                     or attempt_number != self._reconnect_delay_index):
                 return
             self._reconnect_timer = None
+            if other_addon:
+                # Another add-on started playback after the Drop: never open
+                # a Reconnect Attempt over it.
+                self._end_externally('other_addon')
+                return
             self._begin_attempt('reconnect', attempt_number, self._form)
 
     def _start_attempt_failed(self):
@@ -571,6 +580,11 @@ class PlaybackSession(object):
     def _enter_reconnecting(self, stalled=False):
         self._cancel_stall_watchdog()
         if not stalled:
+            if self.player.playing_other_item():
+                # Kodimate's item ended because another add-on's replaced
+                # it: an external stop, not a Drop. Leave its playback alone.
+                self._end_externally('other_addon')
+                return
             # A Drop: the player has already stopped on its own.
             self.player.stop()
         self._debug_attempt_outcome('stalled' if stalled else 'dropped')

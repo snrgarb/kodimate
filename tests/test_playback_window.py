@@ -43,12 +43,16 @@ class FakePlayer(object):
         self.total_time = 0
         self.seek_calls = []
         self.pause_calls = 0
+        self.other_playing = False
 
     def play(self, url, headers, mime_type=None, properties=None):
         self.plays.append((url, headers))
 
     def stop(self):
         self.stop_calls += 1
+
+    def playing_other_item(self):
+        return self.other_playing
 
     def getTime(self):
         if self.time_raises:
@@ -3281,3 +3285,22 @@ def test_zap_off_a_native_stream_still_opens_on_the_stop_callback(tmp_path):
     window.on_stopped()
 
     assert len(window.player.plays) == plays_before + 1
+
+
+def test_an_end_while_another_addons_item_has_the_player_shows_stopped_not_reconnecting(tmp_path):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    window.clock.advance(10)
+    window.player.other_playing = True
+    stops_before = window.player.stop_calls
+
+    window.on_ended()
+    window.scheduler.advance(0)
+    window.scheduler.advance(30)
+
+    assert window.getProperty('state') == 'stopped'
+    assert window.player.stop_calls == stops_before
+    assert len(window.player.plays) == 1
