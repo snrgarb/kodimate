@@ -16,6 +16,12 @@ by another add-on's as onPlayBackEnded: while the player holds another
 add-on's item that is `on_external_stop('other_addon')` too, never a Drop, and
 Kodimate never stops another add-on's playback.
 
+An unrequested onPlayBackStopped while Kodimate's last `play()` is still
+opening (no onAVStarted yet) is that open failing -- an ffmpegdirect
+OpenInputStream error reaches Python as a stop, not an error -- and goes to
+`on_open_failed()`: a failed Attempt, not an external stop (issue #82). Only
+once the item has started, or for another add-on's item, is a stop external.
+
 Every stop Kodimate makes goes through `stop()`, which never sends Kodi a
 Stop right after a play (issue #80, ADR 0007): while the last `play()` is
 still opening -- no onAVStarted, onPlayBackError or onPlayBackStopped/Ended
@@ -252,11 +258,19 @@ class KodimatePlayer(xbmc.Player):
         self._stop_requests.pop(0)
         return True
 
-    def _playing_own_item(self):
+    def _playing_file(self):
+        """Kodi's playing file, or '' when nothing plays. Asks isPlaying()
+        first: Kodi logs "EXCEPTION: Kodi is not playing any file" for every
+        getPlayingFile() made while idle, even one the caller catches."""
         try:
-            playing = self.getPlayingFile()
+            if not self.isPlaying():
+                return ''
+            return self.getPlayingFile() or ''
         except Exception:
-            return False
+            return ''
+
+    def _playing_own_item(self):
+        playing = self._playing_file()
         with self._state_lock:
             target = self._target
         return bool(playing) and _strip_pipe(playing) == _strip_pipe(target)
@@ -270,10 +284,7 @@ class KodimatePlayer(xbmc.Player):
             if self._other_addon_started:
                 return True
             target = self._target
-        try:
-            playing = self.getPlayingFile()
-        except Exception:
-            return False
+        playing = self._playing_file()
         return bool(playing) and _strip_pipe(playing) != _strip_pipe(target)
 
     def onPlayBackStarted(self):
@@ -309,9 +320,14 @@ class KodimatePlayer(xbmc.Player):
             session.on_error()
 
     def onPlayBackStopped(self):
+        opening = False
         with self._state_lock:
             requested = self._consume_requested_stop()
             if not requested:
+                # Kodimate's own item had not started yet: its open failed
+                # (issue #82), unless another add-on's item took the player.
+                opening = (self._item_open and not self._play_resolved
+                           and not self._other_addon_started)
                 # A requested stop's answer can arrive after Kodimate's next
                 # play() began: it closes the old item, never the new one
                 # (nor does it resolve the new one's play, #80).
@@ -320,11 +336,16 @@ class KodimatePlayer(xbmc.Player):
                 self._play_resolved = True
         if not requested:
             self._deferred_stop_due()
+        other_addon = opening and self.playing_other_item()
         session = self._session
         if session is None:
             return
         if requested:
             session.on_stopped()
+        elif other_addon:
+            session.on_external_stop('other_addon')
+        elif opening:
+            session.on_open_failed()
         else:
             session.on_external_stop('stop')
 

@@ -78,6 +78,9 @@ class _Target(object):
     def on_external_stop(self, cause='stop'):
         self.events.append('external:' + cause)
 
+    def on_open_failed(self):
+        self.events.append('open_failed')
+
 
 def _attached_player(playing_file=''):
     # The #77 tests below are about which stop callback answers which stop:
@@ -88,6 +91,8 @@ def _attached_player(playing_file=''):
     p.min_play_to_stop_seconds = 0
     p.min_replace_to_stop_seconds = 0
     p.getPlayingFile = lambda: playing_file
+    # Kodi's getPlayingFile raises while nothing plays; isPlaying says so.
+    p.isPlaying = lambda: bool(p.getPlayingFile())
     target = _Target()
     p.attach(target)
     return p, target
@@ -123,10 +128,11 @@ def test_kodimate_stop_of_an_already_ended_item_does_not_swallow_a_later_externa
     p.stop()
     p.play('http://edge.example/1.ts')
     p.onPlayBackStarted()
+    p.onAVStarted()
 
     p.onPlayBackStopped()
 
-    assert target.events == ['error', 'external:stop']
+    assert target.events == ['error', 'av_started', 'external:stop']
 
 
 def test_a_requested_stop_kodi_never_answered_expires():
@@ -135,11 +141,12 @@ def test_a_requested_stop_kodi_never_answered_expires():
     p.stop()  # Kodi never answers this one
     p.play('http://edge.example/1.ts')
     p.onPlayBackStarted()
+    p.onAVStarted()
     p.clock.value += player.REQUESTED_STOP_GRACE_SECONDS + 1
 
     p.onPlayBackStopped()
 
-    assert target.events == ['external:stop']
+    assert target.events == ['av_started', 'external:stop']
 
 
 def test_each_requested_stop_answers_only_one_stop_callback():
@@ -149,10 +156,11 @@ def test_each_requested_stop_answers_only_one_stop_callback():
     p.onPlayBackStopped()
     p.play('http://edge.example/1.ts')
     p.onPlayBackStarted()
+    p.onAVStarted()
 
     p.onPlayBackStopped()
 
-    assert target.events == ['stopped', 'external:stop']
+    assert target.events == ['stopped', 'av_started', 'external:stop']
 
 
 def test_playback_started_for_kodimates_own_play_is_not_another_addons():
@@ -230,10 +238,11 @@ def test_a_third_stop_callback_after_two_requested_stops_is_external():
     p.onPlayBackStopped()
     p.play('http://edge.example/3.ts')
     p.onPlayBackStarted()
+    p.onAVStarted()
 
     p.onPlayBackStopped()
 
-    assert target.events == ['stopped', 'stopped', 'external:stop']
+    assert target.events == ['stopped', 'stopped', 'av_started', 'external:stop']
 
 
 def test_each_requested_stop_expires_on_its_own():
@@ -248,9 +257,10 @@ def test_each_requested_stop_expires_on_its_own():
     p.onPlayBackStopped()
     p.play('http://edge.example/3.ts')
     p.onPlayBackStarted()
+    p.onAVStarted()
     p.onPlayBackStopped()
 
-    assert target.events == ['stopped', 'external:stop']
+    assert target.events == ['stopped', 'av_started', 'external:stop']
 
 
 def test_callbacks_are_forwarded_without_the_player_lock_held():
@@ -270,6 +280,100 @@ def test_callbacks_are_forwarded_without_the_player_lock_held():
 
     assert not worker.is_alive()
 
+
+
+# -- issue #82: a stop while Kodimate's play() is still opening is a failed open --
+#
+# When an Attempt's stream cannot be opened (ffmpegdirect: OpenInputStream
+# error), Kodi reports onPlayBackStopped, not onPlayBackError. Until the item
+# has started (onAVStarted) such a stop is the Attempt failing, never an
+# external stop; only another add-on's item still ends the session.
+
+def test_a_stop_nobody_requested_while_the_play_is_still_opening_is_an_open_failure():
+    p, target = _attached_player()
+    p.play('http://edge.example/1.ts')
+    p.onPlayBackStarted()
+
+    p.onPlayBackStopped()  # CVideoPlayer::OpenInputStream - error opening
+
+    assert target.events == ['open_failed']
+
+
+def test_an_open_failure_resolves_the_play_and_closes_the_item():
+    p, target = _attached_player()
+    p.play('http://edge.example/1.ts')
+    p.onPlayBackStopped()
+
+    p.onPlayBackStopped()  # a second unrequested stop: nothing is opening now
+
+    assert target.events == ['open_failed', 'external:stop']
+
+
+def test_a_stop_after_av_started_is_still_an_external_stop():
+    p, target = _attached_player()
+    p.play('http://edge.example/1.ts')
+    p.onPlayBackStarted()
+    p.onAVStarted()
+
+    p.onPlayBackStopped()
+
+    assert target.events == ['av_started', 'external:stop']
+
+
+def test_a_stop_while_opening_with_another_addons_item_playing_is_external():
+    p, target = _attached_player(playing_file='plugin://plugin.video.other/play/1')
+    p.play('http://edge.example/1.ts')
+
+    p.onPlayBackStopped()
+
+    assert target.events == ['external:other_addon']
+
+
+def test_a_stop_while_opening_after_another_addon_started_is_external():
+    p, target = _attached_player()
+    p.play('http://edge.example/1.ts')
+    p.onPlayBackStarted()
+    p.getPlayingFile = lambda: 'plugin://plugin.video.other/play/1'
+    p.onPlayBackStarted()  # another add-on's item takes the player
+    p.getPlayingFile = lambda: ''
+    target.events[:] = []
+
+    p.onPlayBackStopped()
+
+    assert target.events == ['external:stop']
+
+
+def test_an_open_failure_drops_a_deferred_stop(monkeypatch):
+    p, target, kodi_stops = _deferring_player(monkeypatch)
+    p.play('http://edge.example/1.ts')
+    p.stop()  # deferred: still opening
+
+    p.onPlayBackStopped()  # the open failed on its own
+    p.scheduler.advance(player.MIN_PLAY_TO_STOP_SECONDS)
+
+    assert kodi_stops == []
+    assert target.events == ['open_failed']
+
+
+def test_playing_other_item_does_not_ask_kodi_for_the_file_when_nothing_plays():
+    # Kodi logs "EXCEPTION: Kodi is not playing any file" for every
+    # getPlayingFile() made while idle, even when the caller catches it.
+    p, target = _attached_player()
+    p.play('http://edge.example/1.ts')
+    calls = []
+
+    def get_playing_file():
+        calls.append(1)
+        raise RuntimeError('Kodi is not playing any file')
+    p.getPlayingFile = get_playing_file
+    p.isPlaying = lambda: False
+
+    assert p.playing_other_item() is False
+    p.onPlayBackStarted()
+    p.onPlayBackStarted()
+    p.onPlayBackEnded()
+
+    assert calls == []
 
 
 # -- another add-on's item replacing Kodimate's --------------------------------
@@ -641,3 +745,83 @@ def test_start_timeout_stop_goes_out_at_once_and_its_confirmation_opens_the_next
         p.scheduler.advance(1)
     assert len(xbmc.play_calls) == 2  # Attempt 2 opened after the full stop
     assert states[-1] == 'connecting'
+
+
+def test_a_reconnect_attempt_that_fails_to_open_makes_the_next_attempt(monkeypatch):
+    # Issue #82: a Reconnect Attempt's open failing (Kodi: onPlayBackStopped)
+    # is a failed Attempt, never the end of the session.
+    from kodimate import playback
+    import xbmc
+    xbmc.play_calls[:] = []
+    session, p, kodi_stops, playing, states = _session_on_real_player(monkeypatch)
+    session.start()
+    p.onPlayBackStarted()
+    p.onAVStarted()
+    p.clock.value += 60
+    playing['value'] = False
+    p.onPlayBackEnded()  # Drop
+    p.scheduler.advance(0)  # Reconnect Attempt 1 opens
+    assert len(xbmc.play_calls) == 2
+    p.onPlayBackStarted()
+    p.clock.value += 20
+
+    p.onPlayBackStopped()  # its open failed
+
+    assert session.state == 'reconnecting'
+    p.scheduler.advance(playback.RECONNECT_DELAYS[1])
+    assert len(xbmc.play_calls) == 3
+    p.onPlayBackStarted()
+    p.onAVStarted()
+    assert states[-1] == 'playing'
+
+
+def test_a_start_attempt_that_fails_to_open_makes_the_next_attempt(monkeypatch):
+    import xbmc
+    xbmc.play_calls[:] = []
+    session, p, kodi_stops, playing, states = _session_on_real_player(monkeypatch, probe_results=[503])
+    session.start()
+    p.onPlayBackStarted()
+    p.clock.value += 5
+
+    p.onPlayBackStopped()  # the first Attempt's open failed
+
+    assert len(xbmc.play_calls) == 2
+    assert session.state == 'connecting'
+    assert 'stopped' not in states
+
+
+def test_every_reconnect_attempt_failing_to_open_ends_in_failed(monkeypatch):
+    from kodimate import playback
+    session, p, kodi_stops, playing, states = _session_on_real_player(monkeypatch)
+    session.start()
+    p.onAVStarted()
+    p.clock.value += 60
+    playing['value'] = False
+    p.onPlayBackEnded()  # Drop
+
+    for delay in playback.RECONNECT_DELAYS:
+        p.scheduler.advance(delay)
+        p.onPlayBackStarted()
+        p.clock.value += 10
+        p.onPlayBackStopped()
+
+    assert session.state == 'failed'
+    assert session.reason == 'unavailable'
+    assert 'stopped' not in states
+
+
+def test_an_external_stop_after_the_reconnect_attempt_started_still_ends_the_session(monkeypatch):
+    session, p, kodi_stops, playing, states = _session_on_real_player(monkeypatch)
+    session.start()
+    p.onAVStarted()
+    p.clock.value += 60
+    playing['value'] = False
+    p.onPlayBackEnded()
+    p.scheduler.advance(0)
+    p.onPlayBackStarted()
+    p.onAVStarted()
+    p.clock.value += 30
+
+    p.onPlayBackStopped()  # JSON-RPC Player.Stop
+
+    assert session.state == 'stopped'
