@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from kodimate import autoplay, channels, db, playback
+from kodimate import autoplay, channels, db, ipc, playback
 from kodimate.windows.playback import (
     PlaybackWindow, GROUPS_LIST_ID, CHANNELS_LIST_ID, PROGRESS_FILL_ID,
     PROGRAMME_ROW_ID, SEEK_ROW_ID, BTN_REWIND_ID, BTN_PLAYPAUSE_ID,
@@ -3897,3 +3897,137 @@ def test_seek_and_go_live_after_kodi_stopped_ask_no_player_time(tmp_path):
 
     assert window.player.get_time_calls == 0
     assert window.player.get_total_time_calls == 0
+
+
+# -- issue #91: a Widget's Play request to the running Kodimate ---------------
+
+def _post_play_request(channel_id):
+    """What the plugin does when Kodimate is running, then the running
+    script hearing the NotifyAll."""
+    ipc.post_request('play', channel_id, execute=lambda cmd: None)
+    ipc.request_router.watcher.onNotification('script.kodimate', 'Other.play_request', '{}')
+
+
+def _activations():
+    return [cmd for cmd in xbmc.executebuiltin_calls if cmd.startswith('ActivateWindow(')]
+
+
+def test_play_request_zaps_the_running_session_and_brings_kodimate_forward(tmp_path):
+    conn = _conn(tmp_path)
+    provider_id, snapshot = _setup_channel(conn, channel_key='a', name='Alpha')
+    bravo = _channel(conn, provider_id, 'b', name='Bravo', position=1)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    old_session = window.session
+    del xbmc.executebuiltin_calls[:]
+
+    _post_play_request(bravo)
+    window.on_stopped()  # the old stream's stop callback, after the zap's abort
+
+    # Zapped like OK on the channel list: the old session ended first, one
+    # new session for Bravo, never two alive at once.
+    assert window.player.detached is old_session
+    assert window.session is not old_session
+    assert window.snapshot['channel_key'] == 'b'
+    assert window.getProperty('channel_name') == 'Bravo'
+    assert len(window.player.plays) == 2
+    assert _activations() != []
+    assert xbmcgui.Window(10000).getProperty('script.kodimate.play_request') == ''
+
+
+def test_play_request_from_catchup_starts_a_live_session(tmp_path):
+    conn = _conn(tmp_path)
+    provider_id, snapshot = _setup_channel(conn, channel_key='a', name='Alpha')
+    alpha = conn.execute("SELECT id FROM channel WHERE channel_key = 'a'").fetchone()[0]
+    start_dt, end_dt = datetime(2026, 1, 1, 11, 0), datetime(2026, 1, 1, 12, 0)
+    catchup_dict = {
+        'start': _epoch(start_dt), 'end': _epoch(end_dt), 'now': _epoch(end_dt),
+        'title': 'Show2', 'start_dt': start_dt, 'end_dt': end_dt, 'catchup_id': None,
+    }
+    window = _window(conn, snapshot, catchup=catchup_dict)
+    window.onInit()
+    window.session.on_av_started()
+
+    _post_play_request(alpha)
+    window.on_stopped()
+
+    assert window.catchup is None
+    assert window.getProperty('catchup') == '0'
+    assert window.snapshot['channel_key'] == 'a'
+
+
+def test_play_request_for_the_channel_already_playing_keeps_its_session(tmp_path):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn, channel_key='a', name='Alpha')
+    alpha = conn.execute("SELECT id FROM channel WHERE channel_key = 'a'").fetchone()[0]
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    session = window.session
+
+    _post_play_request(alpha)
+
+    assert window.session is session and session.state == 'playing'
+    assert len(window.player.plays) == 1
+    assert window.getProperty('bar_visible') == '1'
+
+
+def test_play_request_for_a_gone_channel_leaves_playback_alone(tmp_path):
+    conn = _conn(tmp_path)
+    provider_id, snapshot = _setup_channel(conn, channel_key='a', name='Alpha')
+    bravo = _channel(conn, provider_id, 'b', name='Bravo', position=1)
+    conn.execute("UPDATE channel SET stale_since = '2026-01-01T00:00:00Z' WHERE id = ?", (bravo,))
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    session = window.session
+
+    _post_play_request(bravo)
+
+    assert window.session is session and session.state == 'playing'
+
+
+def test_play_request_waits_for_the_programme_dialog_then_zaps(tmp_path):
+    conn = _conn(tmp_path)
+    provider_id, snapshot = _setup_channel_with_programmes(conn)
+    bravo = _channel(conn, provider_id, 'b', name='Bravo', position=1)
+    now = datetime(2026, 1, 1, 12, 30)
+    seen_inside = {}
+
+    class _Dialog(object):
+        result = 'start_over'
+
+        @classmethod
+        def open(cls, **kwargs):
+            _post_play_request(bravo)
+            seen_inside['plays'] = len(window.player.plays)
+            seen_inside['channel'] = window.snapshot['channel_key']
+            return cls()
+
+    window = _window(conn, snapshot, now_fn=FakeNow(now), dialog_cls=_Dialog)
+    window.onInit()
+    window.session.on_av_started()
+    window.setFocusId(PROGRAMME_ROW_ID)
+
+    window.onAction(xbmcgui.Action(xbmcgui.ACTION_SELECT_ITEM))
+    window.on_stopped()
+
+    assert seen_inside == {'plays': 1, 'channel': 'a'}  # nothing while the dialog was up
+    # Then one zap, to the requested Channel; the dialog's Start Over is dropped.
+    assert window.snapshot['channel_key'] == 'b'
+    assert window.catchup is None
+    assert len(window.player.plays) == 2
+
+
+def test_a_closed_playback_window_no_longer_takes_play_requests(tmp_path):
+    conn = _conn(tmp_path)
+    provider_id, snapshot = _setup_channel(conn, channel_key='a', name='Alpha')
+    _channel(conn, provider_id, 'b', name='Bravo', position=1)
+    window = _window(conn, snapshot)
+    window.onInit()
+    assert ipc.request_router.watcher is not None
+
+    window.close()
+
+    assert ipc.request_router.watcher is None

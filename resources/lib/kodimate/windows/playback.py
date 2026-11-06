@@ -119,6 +119,7 @@ class PlaybackWindow(BaseWindow):
     open_list_on_init = False
     dialog_cls = programme_info.ProgrammeInfoDialog
     upnext_delay = 5
+    request_router = None  # ipc.request_router unless a test injects one
 
     def __init__(self, *args, **kwargs):
         super(PlaybackWindow, self).__init__(*args, **kwargs)
@@ -150,6 +151,11 @@ class PlaybackWindow(BaseWindow):
         self._seek_stepper = None
         self._screensaver_inhibited = False
         self._initialised = False
+        # Play requests (issue #91): our router registration, and a request
+        # that arrived while the Programme info dialog was open.
+        self._request_token = None
+        self._dialog_open = False
+        self._pending_request_channel = None
         # Set (under _lock) once the window is closed or its modal loop
         # ended: from then on no timer or background thread touches it.
         self._closed = False
@@ -261,6 +267,48 @@ class PlaybackWindow(BaseWindow):
         if self.open_list_on_init:
             self._open_list()
         self._watcher = ipc.GenerationWatcher(self._on_generation_change)
+        if self.request_router is None:
+            self.request_router = ipc.request_router
+        # On top of the Live TV view's registration: a Play request zaps
+        # this window's session, never a second one (issue #91).
+        self._request_token = self.request_router.add(('play',), self._on_request)
+
+    def _on_request(self, kind, channel_id):
+        """A Widget tile's Play request (ipc.request_router): zap to the
+        Channel like OK on the channel list, then come to the front. While
+        the Programme info dialog is open it waits for the dialog to close."""
+        with self._lock:
+            if self._closed:
+                return
+            if self._dialog_open:
+                log.log("playback: play request for channel {0} deferred until the "
+                        "dialog closes".format(channel_id))
+                self._pending_request_channel = channel_id
+            else:
+                self._zap_to_channel_id(channel_id)
+        ipc.bring_to_front()
+
+    def _zap_to_channel_id(self, channel_id):
+        """Caller holds _lock. The Channel already playing live keeps its
+        session; a gone Channel changes nothing."""
+        key = channels.available_channel_key(self.conn, channel_id)
+        if key is None:
+            log.log("playback: play request for channel {0}: not available".format(channel_id))
+            return
+        current = self.snapshot or {}
+        if (self.catchup is None and self.getProperty('state') in _ALIVE_STATES
+                and (current.get('provider_id'), current.get('channel_key')) == key):
+            log.log("playback: play request for the channel already playing; no zap")
+            self._show_bar(arm_hide=(self.getProperty('state') == 'playing'))
+            return
+        log.log("playback: play request zaps to channel {0}".format(channel_id))
+        if self._upnext:
+            self._cancel_upnext()
+        if self._digits:
+            self._cancel_digit_entry()
+        if self._list_open:
+            self._close_list()
+        self._zap(*key)
 
     def _on_shown_again(self):
         """Re-activation (not setup): show the OSD bar for what is on screen
@@ -1703,14 +1751,25 @@ class PlaybackWindow(BaseWindow):
         now = self.now_fn()
         window_days = self._catchup_window_days()
         state = catchup.cell_state(programme['start'], programme['end'], window_days, now)
-        dialog = self.dialog_cls.open(
-            title=programme.get('title') or '',
-            times=osd.format_times(programme['start'], programme['end'], self._tz),
-            description=programme.get('description') or '',
-            actions=catchup.actions_for(state, start_over_ok=bool(window_days)),
-        )
+        self._dialog_open = True
+        try:
+            dialog = self.dialog_cls.open(
+                title=programme.get('title') or '',
+                times=osd.format_times(programme['start'], programme['end'], self._tz),
+                description=programme.get('description') or '',
+                actions=catchup.actions_for(state, start_over_ok=bool(window_days)),
+            )
+        finally:
+            self._dialog_open = False
         result = dialog.result
         self._step_programme = None
+        pending, self._pending_request_channel = self._pending_request_channel, None
+        if pending is not None:
+            # A Play request made while the dialog was up wins over its
+            # result: one zap, to the Channel the user picked last.
+            if not self._closed:
+                self._zap_to_channel_id(pending)
+            return
         if result == 'watch_live':
             self._zap(self.snapshot['provider_id'], self.snapshot['channel_key'])
         elif result in ('start_over', 'play_catchup'):
@@ -1767,6 +1826,9 @@ class PlaybackWindow(BaseWindow):
             self.player.detach(self)
         if getattr(self, '_watcher', None) is not None:
             self._watcher.stop()
+        if self._request_token is not None:
+            self.request_router.remove(self._request_token)
+            self._request_token = None
         if self._stop_event is not None:
             self._stop_event.set()
         if self._thread is not None and threading.current_thread() is not self._thread:

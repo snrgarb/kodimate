@@ -172,6 +172,7 @@ class GuideWindow(BaseWindow):
     focus_channel_id = None
     provider_id = None
     scheduler = None
+    request_router = None  # ipc.request_router unless a test injects one
 
     def onInit(self):
         if getattr(self, '_initialised', False):
@@ -232,6 +233,8 @@ class GuideWindow(BaseWindow):
         self._render_pending = False
         self._watcher = None
         self._now_tick_timer = None
+        self._pending_request = None
+        self._request_token = None
 
         self._populate_channel_list()
         index = guide.initial_cursor_index(self._channel_rows, self.focus_channel_id)
@@ -255,6 +258,11 @@ class GuideWindow(BaseWindow):
             self.scheduler = playback.timer_scheduler
         self._arm_now_tick()
         self._initialised = True
+        if self.request_router is None:
+            self.request_router = ipc.request_router
+        # Below any Playback window opened over this view, which zaps on a
+        # Play request instead (issue #91).
+        self._request_token = self.request_router.add(('play', 'guide'), self._on_request)
 
     def _apply_zone(self):
         if self._zone == 'rail':
@@ -305,6 +313,8 @@ class GuideWindow(BaseWindow):
     def _exit_modal(self):
         # Never called with the lock held across a modal open() -- callers
         # take it only to bump/drop _modal_depth, not while doModal() blocks.
+        refreshed = False
+        request = None
         with self._lock:
             self._modal_depth -= 1
             if self._modal_depth <= 0:
@@ -312,8 +322,82 @@ class GuideWindow(BaseWindow):
                 if self._render_pending:
                     self._render_pending = False
                     self._refresh_in_place()
-                    return True
-        return False
+                    refreshed = True
+                request, self._pending_request = self._pending_request, None
+        if request is not None and not self._closed:
+            # A Play request may open the Playback window: never under the lock.
+            self._apply_request(*request)
+        return refreshed
+
+    # -- Play and Guide requests (issue #91) ---------------------------------
+
+    def _on_request(self, kind, channel_id):
+        """A Widget tile's Play or Guide request, routed here by
+        ipc.request_router (no Playback window is open over this view for a
+        Play request). Under a modal of this view (a dialog, Settings, the
+        Catch-up browser, a Playback window for a Guide request) it waits,
+        like a Refresh, and runs when the modal closes; Kodimate still comes
+        to the front at once."""
+        with self._lock:
+            if self._closed:
+                return
+            if self._modal_depth > 0:
+                log.log("guide: {0} request for channel {1} deferred until the open "
+                        "dialog closes".format(kind, channel_id))
+                self._pending_request = (kind, channel_id)
+                deferred = True
+            else:
+                deferred = False
+        if deferred:
+            ipc.bring_to_front()
+            return
+        self._apply_request(kind, channel_id)
+
+    def _apply_request(self, kind, channel_id):
+        if kind == 'guide':
+            self._focus_channel(channel_id, any_filter=True)
+            ipc.bring_to_front()
+            return
+        key = channels.available_channel_key(self.conn, channel_id)
+        snapshot = playback.load_snapshot(self.conn, *key) if key is not None else None
+        if snapshot is None:
+            log.log("guide: play request for channel {0}: not available".format(channel_id))
+            ipc.bring_to_front()
+            return
+        self._focus_channel(channel_id, any_filter=False)
+        # The Live TV view goes to the front first: the Playback window then
+        # opens over it, and its Back returns here, not Home (issue #83).
+        ipc.bring_to_front()
+        self._play_snapshot(snapshot)
+
+    def _focus_channel(self, channel_id, any_filter):
+        """Select the Channel with table id `channel_id` in the Channel
+        column (and the panel's rows), focus in the column. With
+        `any_filter`, a Channel the active filter hides switches the Guide
+        to All channels first. A Channel no list shows (Hidden) leaves the
+        selection as it is."""
+        index = self._row_index_of_id(channel_id)
+        if index is None and any_filter and (
+                self._favourites or self._group_id is not None or self._provider_id is not None):
+            self._apply_filter({'provider_id': None, 'group_id': None, 'favourites': False})
+            index = self._row_index_of_id(channel_id)
+        with self._lock:
+            if self._closed:
+                return
+            self._zone = 'column'
+            if index is not None:
+                self.getControl(CHANNEL_LIST_ID).selectItem(index)
+                self._top_row = guide.compute_top_row(self._top_row, index, visible_rows=_VISIBLE_ROWS)
+                self._last_selected = index
+            self._show_channel_rows()
+            self._relayout()
+        self._apply_zone()
+
+    def _row_index_of_id(self, channel_id):
+        for index, row in enumerate(self._channel_rows):
+            if row['id'] == channel_id:
+                return index
+        return None
 
     def _filter_still_valid(self):
         if self._group_id is not None:
@@ -389,6 +473,9 @@ class GuideWindow(BaseWindow):
         waiting on the lock sees _closed and touches no control."""
         if getattr(self, '_watcher', None) is not None:
             self._watcher.stop()
+        if getattr(self, '_request_token', None) is not None:
+            self.request_router.remove(self._request_token)
+            self._request_token = None
         if getattr(self, '_now_tick_timer', None) is not None:
             self._now_tick_timer.cancel()
             self._now_tick_timer = None
@@ -486,6 +573,11 @@ class GuideWindow(BaseWindow):
         snapshot = playback.load_snapshot(self.conn, channel_row['provider_id'], channel_row['channel_key'])
         if snapshot is None:
             return
+        self._play_snapshot(snapshot)
+
+    def _play_snapshot(self, snapshot):
+        """Guide's OK: watch `snapshot`'s Channel in the Playback window
+        over this view, until Back."""
         self._enter_modal()
         try:
             self.playback_cls.open(conn=self.conn, snapshot=snapshot)
