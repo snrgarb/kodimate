@@ -49,7 +49,7 @@ _POOL_COLS = 28  # real EPG data can pack ~24 short programmes into a 3h window
 _VISIBLE_ROWS = guide.visible_rows(1080 - _STRIP_HEIGHT - _HEADER_HEIGHT - _HINT_BAR_HEIGHT, _ROW_HEIGHT)
 
 _STRIP_PROGRESS_FILL_ID = 531
-_STRIP_PROGRESS_WIDTH = 300  # matches the skin's row-3 progress track width
+_STRIP_PROGRESS_WIDTH = 372  # matches the skin's row-3 progress track width
 
 _HEADER_SLOTS = 6  # 3 hours in 30-minute slots
 _SLOT_MINUTES = 30
@@ -67,11 +67,19 @@ _HEADER_LABEL_PADDING = 8  # matches the programme cells' title padding
 _HEADER_LABEL_TEXT_INSET = 5
 _HEADER_LABEL_TEXT_WIDTH = 71
 _HEADER_NOW_LABEL_TEXT_WIDTH = 60
+# The time header's band and day label span the Channel column and the
+# timeline; their x comes from the grid geometry, set from Python.
+_HEADER_BAND_ID = 518
+_HEADER_DATE_LABEL_ID = 519
+_HEADER_DATE_INSET = 13
 
 _NOW_BADGE_IMAGE_ID = 516
 _NOW_BADGE_LABEL_ID = 517
-_NOW_BADGE_WIDTH = 80
-_NOW_BADGE_Y = _STRIP_HEIGHT
+_NOW_BADGE_WIDTH = 64
+_NOW_BADGE_HEIGHT = 30
+# Vertically centred in the time header row.
+_NOW_BADGE_Y = _STRIP_HEIGHT + (_HEADER_HEIGHT - _NOW_BADGE_HEIGHT) // 2
+_NOW_LINE_COLOR = 'FFD33133'  # live red, shared with the skin's now badge
 _NOW_TICK_SECONDS = 60
 
 _NOW_LINE_RELPATH = 'resources/skins/Main/media/white.png'
@@ -741,7 +749,7 @@ class GuideWindow(BaseWindow):
             0, _STRIP_HEIGHT + _HEADER_HEIGHT, 2, _VISIBLE_ROWS * _ROW_HEIGHT,
             _abs_path(addon_path, _NOW_LINE_RELPATH))
         self.addControl(self.now_line)
-        self.now_line.setColorDiffuse('FFFF3333')
+        self.now_line.setColorDiffuse(_NOW_LINE_COLOR)
         self._update_now_line()
 
     def _now_line_x(self, now):
@@ -771,6 +779,13 @@ class GuideWindow(BaseWindow):
         now = datetime.utcnow()
         slot = guide.header_now_slot(self._viewport_start, now)
         badge_x = self._now_badge_x(self._now_line_x(now)) if slot is not None else None
+        header_x = _GRID_X - _LEFT_COL_WIDTH
+        band = self.getControl(_HEADER_BAND_ID)
+        band.setPosition(header_x, _STRIP_HEIGHT)
+        band.setWidth(_GRID_X + _GRID_WIDTH - header_x)
+        date_label = self.getControl(_HEADER_DATE_LABEL_ID)
+        date_label.setPosition(header_x + _HEADER_DATE_INSET, _STRIP_HEIGHT)
+        date_label.setWidth(_GRID_X - header_x - _HEADER_DATE_INSET)
         label_xs = guide.header_label_xs(
             self._viewport_start, _GRID_X, _GRID_WIDTH,
             slots=_HEADER_SLOTS, slot_minutes=_SLOT_MINUTES, padding=_HEADER_LABEL_PADDING)
@@ -861,7 +876,9 @@ class GuideWindow(BaseWindow):
 
         channel_logo = (row.get('logo_url') or '') if row else ''
         self.setProperty('strip_channel_logo', channel_logo)
-        self.setProperty('strip_image', values['icon'] or channel_logo)
+        # Programme image only: the skin draws the channel logo itself,
+        # centred and never stretched, when there is none.
+        self.setProperty('strip_image', values['icon'])
         self.setProperty('strip_channel_name', row['name'] if row else '')
         self.setProperty('strip_channel_number', str(row['number']) if row else '')
         self.setProperty('strip_title', values['title'])
