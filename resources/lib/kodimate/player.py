@@ -13,6 +13,7 @@ Kodi's onPlayBackStopped is forwarded as `on_stopped()` only when it answers a
 `Player.Stop`); an onPlayBackStarted for an item Kodimate did not ask to play
 is `on_external_stop('foreign')`.
 """
+import threading
 import time
 
 try:
@@ -41,9 +42,16 @@ class KodimatePlayer(xbmc.Player):
         super(KodimatePlayer, self).__init__()
         self._session = None
         self._item_open = False
-        self._stop_requested_at = None
+        # One timestamp per stop() Kodimate made on an open item that Kodi
+        # has not answered yet; each onPlayBackStopped consumes the oldest
+        # one still inside REQUESTED_STOP_GRACE_SECONDS.
+        self._stop_requests = []
         self._awaiting_start = False
         self._target = None
+        # Guards the bookkeeping above, shared by Kodi's callback thread and
+        # the session's timer threads. Never held while calling into Kodi
+        # or forwarding to the attached session.
+        self._state_lock = threading.Lock()
 
     def attach(self, session):
         self._session = session
@@ -62,9 +70,10 @@ class KodimatePlayer(xbmc.Player):
             item.setContentLookup(False)
         for key, value in (properties or {}).items():
             item.setProperty(key, value)
-        self._target = target
-        self._item_open = True
-        self._awaiting_start = True
+        with self._state_lock:
+            self._target = target
+            self._item_open = True
+            self._awaiting_start = True
         # windowed=True: the video renders into our own WindowXML's
         # videowindow control rather than switching Kodi to its
         # fullscreenvideo window, so none of Kodi's own player OSD dialogs
@@ -72,63 +81,83 @@ class KodimatePlayer(xbmc.Player):
         super(KodimatePlayer, self).play(target, item, windowed=True)
 
     def stop(self):
-        if self._item_open:
-            self._stop_requested_at = self.clock()
-        self._item_open = False
-        self._awaiting_start = False
+        with self._state_lock:
+            if self._item_open:
+                self._stop_requests.append(self.clock())
+            self._item_open = False
+            self._awaiting_start = False
         super(KodimatePlayer, self).stop()
 
     def _consume_requested_stop(self):
-        requested_at = self._stop_requested_at
-        self._stop_requested_at = None
-        return requested_at is not None and self.clock() - requested_at <= REQUESTED_STOP_GRACE_SECONDS
+        """True when this stop callback answers a stop() Kodimate made:
+        drop requests Kodi never answered within the grace, then consume
+        the oldest remaining one. Caller holds _state_lock."""
+        now = self.clock()
+        self._stop_requests = [
+            at for at in self._stop_requests if now - at <= REQUESTED_STOP_GRACE_SECONDS
+        ]
+        if not self._stop_requests:
+            return False
+        self._stop_requests.pop(0)
+        return True
 
     def _playing_own_item(self):
         try:
             playing = self.getPlayingFile()
         except Exception:
             return False
-        return bool(playing) and _strip_pipe(playing) == _strip_pipe(self._target)
+        with self._state_lock:
+            target = self._target
+        return bool(playing) and _strip_pipe(playing) == _strip_pipe(target)
 
     def onPlayBackStarted(self):
-        if self._awaiting_start:
+        with self._state_lock:
+            awaiting_start = self._awaiting_start
             self._awaiting_start = False
+        if awaiting_start or self._playing_own_item():
             return
-        if self._playing_own_item():
-            return
-        if self._session is not None:
-            self._session.on_external_stop('foreign')
+        session = self._session
+        if session is not None:
+            session.on_external_stop('foreign')
 
     def onAVStarted(self):
-        self._awaiting_start = False
-        if self._session is not None:
-            self._session.on_av_started()
+        with self._state_lock:
+            self._awaiting_start = False
+        session = self._session
+        if session is not None:
+            session.on_av_started()
 
     def onPlayBackError(self):
-        self._item_open = False
-        self._awaiting_start = False
-        if self._session is not None:
-            self._session.on_error()
-
-    def onPlayBackStopped(self):
-        requested = self._consume_requested_stop()
-        if not requested:
-            # A requested stop's answer can arrive after Kodimate's next
-            # play() began: it closes the old item, never the new one.
+        with self._state_lock:
             self._item_open = False
             self._awaiting_start = False
-        if self._session is None:
+        session = self._session
+        if session is not None:
+            session.on_error()
+
+    def onPlayBackStopped(self):
+        with self._state_lock:
+            requested = self._consume_requested_stop()
+            if not requested:
+                # A requested stop's answer can arrive after Kodimate's next
+                # play() began: it closes the old item, never the new one.
+                self._item_open = False
+                self._awaiting_start = False
+        session = self._session
+        if session is None:
             return
         if requested:
-            self._session.on_stopped()
+            session.on_stopped()
         else:
-            self._session.on_external_stop('stop')
+            session.on_external_stop('stop')
 
     def onPlayBackEnded(self):
-        self._item_open = False
-        self._awaiting_start = False
-        if self._session is not None:
-            self._session.on_ended()
+        with self._state_lock:
+            self._item_open = False
+            self._awaiting_start = False
+        session = self._session
+        if session is not None:
+            session.on_ended()
 
 
 _player = None

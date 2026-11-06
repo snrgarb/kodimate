@@ -198,3 +198,69 @@ def test_a_late_stop_answer_for_the_previous_item_leaves_the_new_item_tracked():
     p.onPlayBackStopped()
 
     assert target.events == ['stopped', 'stopped']
+
+
+def test_two_kodimate_stops_in_quick_succession_are_both_its_own():
+    # e.g. a zap away from a channel whose start-timeout stop is still
+    # unanswered: each requested stop answers exactly one stop callback.
+    p, target = _attached_player()
+    p.play('http://edge.example/1.ts')
+    p.stop()
+    p.play('http://edge.example/2.ts')
+    p.stop()
+
+    p.onPlayBackStopped()
+    p.onPlayBackStopped()
+
+    assert target.events == ['stopped', 'stopped']
+
+
+def test_a_third_stop_callback_after_two_requested_stops_is_external():
+    p, target = _attached_player()
+    p.play('http://edge.example/1.ts')
+    p.stop()
+    p.play('http://edge.example/2.ts')
+    p.stop()
+    p.onPlayBackStopped()
+    p.onPlayBackStopped()
+    p.play('http://edge.example/3.ts')
+    p.onPlayBackStarted()
+
+    p.onPlayBackStopped()
+
+    assert target.events == ['stopped', 'stopped', 'external:stop']
+
+
+def test_each_requested_stop_expires_on_its_own():
+    p, target = _attached_player()
+    p.play('http://edge.example/1.ts')
+    p.stop()  # never answered
+    p.clock.value += player.REQUESTED_STOP_GRACE_SECONDS - 2
+    p.play('http://edge.example/2.ts')
+    p.stop()
+    p.clock.value += 4  # the first has expired, the second has not
+
+    p.onPlayBackStopped()
+    p.play('http://edge.example/3.ts')
+    p.onPlayBackStarted()
+    p.onPlayBackStopped()
+
+    assert target.events == ['stopped', 'external:stop']
+
+
+def test_callbacks_are_forwarded_without_the_player_lock_held():
+    # The session calls player.stop() from inside its callbacks (and holds
+    # its own lock while doing so); forwarding under the player's lock would
+    # deadlock that thread or invert the lock order.
+    import threading
+    p, target = _attached_player()
+    p.play('http://edge.example/1.ts')
+    p.onPlayBackStarted()
+    target.on_external_stop = lambda cause='stop': p.stop()
+
+    worker = threading.Thread(target=p.onPlayBackStopped)
+    worker.daemon = True
+    worker.start()
+    worker.join(2.0)
+
+    assert not worker.is_alive()
