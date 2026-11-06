@@ -59,6 +59,10 @@
 
 One-time setup: repo Settings -> Pages -> Source "GitHub Actions" (a public
 repo, or a paid GitHub plan for a private one, is required for Pages).
+While the repo is private and has no Pages site, the workflow skips the
+site deploy (it checks `repos/<repo>/pages` first) and still creates the
+GitHub Release with both zips; Kodi users then install updates from the
+release zip instead of the repository add-on.
 The `github-pages` environment only allows deploys from `main` by default,
 so the `pages` job fails on a tag push until you add a tag rule: Settings ->
 Environments -> github-pages -> Deployment branches and tags -> add `v*`

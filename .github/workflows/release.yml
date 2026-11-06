@@ -18,6 +18,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      pages: ${{ steps.pages-check.outputs.enabled }}
     steps:
       - uses: actions/checkout@v4
 
@@ -46,7 +48,23 @@ jobs:
       - name: Build site
         run: python scripts/release/build_site.py --addon-zip dist/script.kodimate-*.zip --out site
 
+      # GitHub Pages is only available for a public repo (or a paid plan).
+      # While the repo is private there is no Pages site: skip the site
+      # deploy and still publish the GitHub release with both zips.
+      - name: Check whether GitHub Pages is enabled
+        id: pages-check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh api "repos/$GITHUB_REPOSITORY/pages" >/dev/null 2>&1; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::GitHub Pages is not enabled for this repository; skipping the site deploy."
+          fi
+
       - uses: actions/configure-pages@v5
+        if: steps.pages-check.outputs.enabled == 'true'
 
       - uses: actions/upload-artifact@v4
         with:
@@ -56,6 +74,7 @@ jobs:
             site/repository.kodimate/*.zip
 
       - uses: actions/upload-pages-artifact@v3
+        if: steps.pages-check.outputs.enabled == 'true'
         with:
           path: site
 
@@ -80,6 +99,7 @@ jobs:
 
   pages:
     needs: build
+    if: needs.build.outputs.pages == 'true'
     runs-on: ubuntu-latest
     environment:
       name: github-pages
