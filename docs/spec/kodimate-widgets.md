@@ -21,7 +21,7 @@ Widgets (paths are stable API; the user types them into the skin's widget editor
 
 All three exclude Hidden, Stale, Disabled and Deleted, like the Guide. `on_now` is capped at 50 items.
 
-A root listing `plugin://script.kodimate/` lists the three widgets as folders, so skins' "browse for a widget" pickers find them without typing.
+A root listing `plugin://script.kodimate/` lists, first, a non-folder item **Open Kodimate** (`?action=open`), then the three widgets as folders, so skins' "browse for a widget" pickers find them without typing. Open Kodimate is there because Kodi's `RunAddon(script.kodimate)` and the Video add-ons browser now open this root rather than the script (ADR 0008): selecting it runs `RunScript(script.kodimate)`, or brings a running Kodimate to the front (`ipc.bring_to_front`) the way a second launch does. (Changed 2026-11-06 in W3 #92; the root originally listed only the widgets.)
 
 ### Tile content
 
