@@ -123,8 +123,6 @@ class GuideWindow(BaseWindow):
     scheduler = None
 
     def onInit(self):
-        # The window a second Kodimate launch brings forward (issue #77).
-        ipc.publish_current_window()
         if getattr(self, '_initialised', False):
             with self._lock:
                 if self._render_pending:
@@ -137,6 +135,8 @@ class GuideWindow(BaseWindow):
                 self._arm_now_tick()
             return
 
+        # The window a second Kodimate launch brings forward (issue #77).
+        self._register_open()
         # Guards _modal_depth/_render_pending/_closed and every render below:
         # GenerationWatcher.onNotification runs on Kodi's Monitor thread
         # while the UI thread may be inside onAction/onClick.
@@ -315,6 +315,7 @@ class GuideWindow(BaseWindow):
         lock = getattr(self, '_lock', None) or threading.RLock()
         with lock:
             self._closed = True
+            self._unregister_open()
             if getattr(self, '_watcher', None) is not None:
                 self._watcher.stop()
             if getattr(self, '_now_tick_timer', None) is not None:

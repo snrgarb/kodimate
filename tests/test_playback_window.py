@@ -3057,20 +3057,138 @@ def test_reinit_does_not_start_a_second_session_or_thread(tmp_path):
     window.close()
 
 
-def test_oninit_and_reinit_publish_the_window_to_bring_forward(tmp_path, monkeypatch):
+def test_oninit_registers_the_window_over_the_guide(tmp_path, monkeypatch):
+    from kodimate import ipc
     conn = _conn(tmp_path)
     _, snapshot = _setup_channel(conn)
+    ipc.register_window(13003)
     window = _window(conn, snapshot)
+    monkeypatch.setattr(xbmcgui, '_current_window_id', 13004)
+
+    window.onInit()
+
+    assert ipc.open_windows() == [13003, 13004]
+    assert xbmcgui.Window(10000).getProperty('script.kodimate.front_window') == '13004'
+    window.close()
+
+
+def test_reinit_does_not_register_another_active_window(tmp_path, monkeypatch):
+    from kodimate import ipc
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    ipc.register_window(13003)
+    window = _window(conn, snapshot)
+    monkeypatch.setattr(xbmcgui, '_current_window_id', 13004)
+    window.onInit()
     monkeypatch.setattr(xbmcgui, '_current_window_id', 13003)
 
     window.onInit()
-    assert xbmcgui.Window(10000).getProperty('script.kodimate.front_window') == '13003'
 
-    xbmcgui.Window(10000).setProperty('script.kodimate.front_window', '13001')
+    assert ipc.open_windows() == [13003, 13004]
+    window.close()
+
+
+def test_closing_playback_hands_the_front_back_to_the_guide(tmp_path, monkeypatch):
+    # issue #83: front_window stayed on the closed Playback window, and
+    # every later launch re-activated it.
+    from kodimate import ipc
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    ipc.register_window(13003)
+    window = _window(conn, snapshot)
+    monkeypatch.setattr(xbmcgui, '_current_window_id', 13004)
+    window.onInit()
+    window.session.on_av_started()
+
+    window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))  # hides the bar
+    window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))  # leaves
+
+    assert ipc.open_windows() == [13003]
+    assert xbmcgui.Window(10000).getProperty('script.kodimate.front_window') == '13003'
+    calls = []
+    assert ipc.bring_to_front(execute=calls.append) is True
+    assert calls == ['ActivateWindow(13003)']
+
+
+def test_the_modal_loop_ending_unregisters_playback(tmp_path, monkeypatch):
+    from kodimate import ipc
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    ipc.register_window(13003)
+    window = _window(conn, snapshot)
+    monkeypatch.setattr(xbmcgui, '_current_window_id', 13004)
     window.onInit()
 
-    assert xbmcgui.Window(10000).getProperty('script.kodimate.front_window') == '13003'
-    window.close()
+    window._after_modal()
+
+    assert ipc.open_windows() == [13003]
+
+
+def test_a_closed_window_activated_again_starts_nothing_and_restores_kodimate(
+        tmp_path, monkeypatch):
+    # issue #83: Kodi can still show a closed Playback window (its Python
+    # object lives on); OK there started a session nothing drove.
+    from kodimate import ipc
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    ipc.register_window(13003)
+    window = _window(conn, snapshot)
+    monkeypatch.setattr(xbmcgui, '_current_window_id', 13004)
+    window.onInit()
+    window.session.on_av_started()
+    window._abort_and_close()
+    plays = len(window.player.plays)
+    xbmc.executebuiltin_calls[:] = []
+
+    window.onInit()
+    window.onAction(xbmcgui.Action(xbmcgui.ACTION_SELECT_ITEM))
+
+    assert len(window.player.plays) == plays
+    assert ipc.open_windows() == [13003]
+    assert xbmc.executebuiltin_calls == ['ActivateWindow(13003)']
+
+
+def test_back_in_a_closed_window_restores_kodimate(tmp_path, monkeypatch):
+    from kodimate import ipc
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    ipc.register_window(13003)
+    window = _window(conn, snapshot)
+    monkeypatch.setattr(xbmcgui, '_current_window_id', 13004)
+    window.onInit()
+    window._abort_and_close()
+    xbmc.executebuiltin_calls[:] = []
+
+    window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))
+
+    assert xbmc.executebuiltin_calls == ['ActivateWindow(13003)']
+
+
+def test_start_new_session_never_runs_in_a_closed_window(tmp_path):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window._abort_and_close()
+    plays = len(window.player.plays)
+
+    window._start_new_session()
+
+    assert len(window.player.plays) == plays
+
+
+def test_a_click_in_a_closed_window_starts_nothing(tmp_path, monkeypatch):
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window._open_list()
+    window._abort_and_close()
+    plays = len(window.player.plays)
+
+    window.onClick(CHANNELS_LIST_ID)
+
+    assert len(window.player.plays) == plays
 
 
 # -- empty strings (Kodi has not loaded strings.po, issue #78) --------------

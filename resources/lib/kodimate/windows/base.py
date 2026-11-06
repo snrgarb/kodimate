@@ -3,11 +3,15 @@
 import xbmcaddon
 import xbmcgui
 
+from .. import ipc
+
 
 class BaseWindow(xbmcgui.WindowXML):
     xmlFile = ''
     theme = 'Main'
     res = '1080i'
+    # Kodi window id, set while this window is registered as open (issue #83).
+    _registered_id = None
 
     def __init__(self, *args, **kwargs):
         for key, value in kwargs.items():
@@ -29,3 +33,16 @@ class BaseWindow(xbmcgui.WindowXML):
         thread and timer that could touch this window's controls. Kodi frees
         them once the script ends, and a call into a freed control
         segfaults Kodi (the 10:46 crash, issue #80 investigation)."""
+
+    def _register_open(self):
+        """First onInit only: this window is now the top open Kodimate
+        window, the one a second launch brings forward (issues #77, #83)."""
+        if self._registered_id is None:
+            self._registered_id = ipc.register_current_window()
+
+    def _unregister_open(self):
+        """The window closed: it must never be brought forward again.
+        Idempotent."""
+        window_id, self._registered_id = self._registered_id, None
+        if window_id is not None:
+            ipc.unregister_window(window_id)
