@@ -3737,6 +3737,12 @@ def test_now_line_uses_the_same_mapping_as_the_header(tmp_path, monkeypatch):
     (20, []),    # hh:20 -- clear of both labels
     (29, [1]),   # hh:29 -- badge reaches into the hh:30 label
     (32, [1]),
+    # Edges measured on the TV (run 2): the "HH:MM" ink is 71 px wide and
+    # starts 5 px into the label; 30 min = 205.8 px, badge 80 px centred.
+    (17.9, [0]),                # badge's left edge still on the hh:00 ink
+    (18 + 10 / 60.0, []),       # 18:10 past: clear of it (hidden too early before)
+    (26, []),                   # 4:00 before hh:30: not yet on its ink
+    (26 + 10 / 60.0, [1]),      # 3:50 before: badge reaches the hh:30 ink
 ])
 def test_now_badge_hides_the_label_it_overlaps(tmp_path, monkeypatch, minutes_past, hidden):
     conn = _conn(tmp_path)

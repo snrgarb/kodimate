@@ -58,8 +58,11 @@ _SLOT_MINUTES = 30
 _HEADER_LABEL_IDS = (510, 511, 512, 513, 514, 515)
 _HEADER_NOW_LABEL_IDS = (540, 541, 542, 543, 544, 545)
 _HEADER_LABEL_PADDING = 8  # matches the programme cells' title padding
-# Rendered width of an "HH:MM" header label, for the badge-overlap rule.
-_HEADER_LABEL_TEXT_WIDTH = 80
+# Where an "HH:MM" header label's ink sits, for the badge-overlap rule:
+# measured on the TV (3840x2160, in 1080 skin coordinates) it starts 5 px
+# after the label's x and is 71 px wide (the digits are tabular).
+_HEADER_LABEL_TEXT_INSET = 5
+_HEADER_LABEL_TEXT_WIDTH = 71
 
 _NOW_BADGE_IMAGE_ID = 516
 _NOW_BADGE_LABEL_ID = 517
@@ -772,7 +775,8 @@ class GuideWindow(BaseWindow):
             # TiviMate hides the time label the now badge sits on rather
             # than leaving it half-covered.
             hidden = badge_x is not None and guide.badge_covers_label(
-                label_xs[i], _HEADER_LABEL_TEXT_WIDTH, badge_x, _NOW_BADGE_WIDTH)
+                label_xs[i] + _HEADER_LABEL_TEXT_INSET, _HEADER_LABEL_TEXT_WIDTH,
+                badge_x, _NOW_BADGE_WIDTH)
             self.setProperty('guide_header%d_hidden' % i, 'true' if hidden else '')
         self.setProperty('guide_header_now', str(slot) if slot is not None else '')
         self.setProperty(
