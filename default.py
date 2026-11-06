@@ -17,6 +17,8 @@ from kodimate.windows.guide import GuideWindow
 from kodimate.windows.playback import PlaybackWindow
 from kodimate.windows.providers import ProvidersWindow
 
+_STR_ALREADY_RUNNING = 32145
+
 
 def run():
     log.log("Kodimate script started")
@@ -37,7 +39,11 @@ def run():
     if not instance.acquire():
         # One Kodimate script, so one Playback Session, at a time (issue #77).
         log.log("Kodimate already running: bringing it to the front, no second Playback Session")
-        ipc.bring_to_front()
+        if not ipc.bring_to_front():
+            # Nothing published to activate (e.g. only the providers screen
+            # is up): say so rather than do nothing visible.
+            xbmcgui.Dialog().notification(
+                'Kodimate', xbmcaddon.Addon().getLocalizedString(_STR_ALREADY_RUNNING))
         return
     instance.start_heartbeat()
     try:

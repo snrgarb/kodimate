@@ -3338,3 +3338,22 @@ def test_an_end_while_another_addons_item_has_the_player_shows_stopped_not_recon
     assert window.getProperty('state') == 'stopped'
     assert window.player.stop_calls == stops_before
     assert len(window.player.plays) == 1
+
+
+def test_reactivating_the_window_shows_the_osd_bar_again(tmp_path):
+    # A second Kodimate launch brings the running window forward: the user
+    # sees the bar for the playing Channel, which then hides as usual.
+    conn = _conn(tmp_path)
+    _, snapshot = _setup_channel(conn)
+    window = _window(conn, snapshot)
+    window.onInit()
+    window.session.on_av_started()
+    window.scheduler.advance(window.osd_hide_seconds)
+    assert window.getProperty('bar_visible') == '0'
+
+    window.onInit()
+
+    assert window.getProperty('bar_visible') == '1'
+    window.scheduler.advance(window.osd_hide_seconds)
+    assert window.getProperty('bar_visible') == '0'
+    window.close()

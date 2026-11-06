@@ -229,3 +229,46 @@ def test_stale_strings_after_copy_update_show_restart_dialog(default_module, mon
 
     assert len(oks) == 1
     assert guide_calls == []
+
+
+def test_second_launch_with_no_window_to_bring_forward_says_kodimate_is_running(
+        default_module, monkeypatch):
+    # e.g. the running script shows only the providers screen: nothing is
+    # published to activate, so the second launch must not be silent.
+    import time
+    _home().setProperty('script.kodimate.instance', 'other;{0}'.format(int(time.time())))
+    guide_calls = _stub(monkeypatch, default_module, 'GuideWindow')
+    _stub(monkeypatch, default_module, 'ProvidersWindow')
+    toasts = []
+    monkeypatch.setattr(default_module.xbmcgui.Dialog, 'notification',
+                        lambda self, heading, message, *a, **k: toasts.append((heading, message)))
+    monkeypatch.setattr(sys, 'argv', ['default.py'])
+
+    default_module.run()
+
+    assert toasts == [('Kodimate', default_module.xbmcaddon.Addon().getLocalizedString(32145))]
+    assert guide_calls == []
+
+
+def test_second_launch_that_brings_a_window_forward_shows_no_toast(default_module, monkeypatch):
+    import time
+    _home().setProperty('script.kodimate.instance', 'other;{0}'.format(int(time.time())))
+    _home().setProperty('script.kodimate.front_window', '13005')
+    _stub(monkeypatch, default_module, 'GuideWindow')
+    toasts = []
+    monkeypatch.setattr(default_module.xbmcgui.Dialog, 'notification',
+                        lambda self, heading, message, *a, **k: toasts.append((heading, message)))
+    monkeypatch.setattr(sys, 'argv', ['default.py'])
+
+    default_module.run()
+
+    assert toasts == []
+
+
+def test_already_running_string_is_shipped():
+    from kodimate import l10n
+    po = os.path.join(_ROOT, 'resources', 'language', 'resource.language.en_gb', 'strings.po')
+    with open(po, encoding='utf-8') as f:
+        text = f.read()
+    assert 'msgctxt "#32145"\nmsgid "Kodimate is already running"\n' in text
+    assert l10n.newest_string_id(po) == 32145

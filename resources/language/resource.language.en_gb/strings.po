@@ -591,3 +591,7 @@ msgstr ""
 msgctxt "#32144"
 msgid "Plays live channels through inputstream.ffmpegdirect, which buffers them to disk. Needs inputstream.ffmpegdirect installed. Off: Kodi's own player, no rewind."
 msgstr ""
+
+msgctxt "#32145"
+msgid "Kodimate is already running"
+msgstr ""

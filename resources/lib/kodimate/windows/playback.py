@@ -183,6 +183,7 @@ class PlaybackWindow(xbmcgui.WindowXML):
         # one Playback Session and one progress thread per window, ever.
         ipc.publish_current_window()
         if self._initialised:
+            self._on_shown_again()
             return
         self._initialised = True
         if self.player is None:
@@ -229,6 +230,12 @@ class PlaybackWindow(xbmcgui.WindowXML):
         if self.open_list_on_init:
             self._open_list()
         self._watcher = ipc.GenerationWatcher(self._on_generation_change)
+
+    def _on_shown_again(self):
+        """Re-activation (not setup): show the OSD bar for what is on screen
+        now, hiding again as usual while playing."""
+        with self._lock:
+            self._show_bar(arm_hide=(self.getProperty('state') == 'playing'))
 
     def _on_generation_change(self, generation):
         with self._lock:
