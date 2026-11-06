@@ -446,7 +446,7 @@
                 <posy>69</posy>
                 <width>376</width>
                 <height>214</height>
-                <texture>$INFO[Window.Property(strip_image)]</texture>
+                <texture fallback="transparent.png">$INFO[Window.Property(strip_image)]</texture>
                 <aspectratio>keep</aspectratio>
                 <visible>!Player.HasVideo + !String.IsEmpty(Window.Property(strip_image))</visible>
             </control>
@@ -455,7 +455,7 @@
                 <posy>122</posy>
                 <width>188</width>
                 <height>107</height>
-                <texture>$INFO[Window.Property(strip_channel_logo)]</texture>
+                <texture fallback="transparent.png">$INFO[Window.Property(strip_channel_logo)]</texture>
                 <aspectratio>keep</aspectratio>
                 <visible>!Player.HasVideo + String.IsEmpty(Window.Property(strip_image)) + !String.IsEmpty(Window.Property(strip_channel_logo))</visible>
             </control>
@@ -515,7 +515,7 @@
                         <posy>6</posy>
                         <width>68</width>
                         <height>39</height>
-                        <texture>$INFO[Window.Property(strip_channel_logo)]</texture>
+                        <texture fallback="transparent.png">$INFO[Window.Property(strip_channel_logo)]</texture>
                         <aspectratio>keep</aspectratio>
                     </control>
                 </control>
@@ -952,7 +952,7 @@
                     <width>64</width>
                     <height>52</height>
                     <aspectratio>keep</aspectratio>
-                    <texture>$INFO[ListItem.Property(logo)]</texture>
+                    <texture fallback="transparent.png">$INFO[ListItem.Property(logo)]</texture>
                     <visible>!String.IsEmpty(ListItem.Property(logo))</visible>
                 </control>
                 <control type="label">
@@ -1035,7 +1035,7 @@
                     <width>64</width>
                     <height>52</height>
                     <aspectratio>keep</aspectratio>
-                    <texture>$INFO[ListItem.Property(logo)]</texture>
+                    <texture fallback="transparent.png">$INFO[ListItem.Property(logo)]</texture>
                     <visible>!String.IsEmpty(ListItem.Property(logo))</visible>
                 </control>
                 <control type="label">
@@ -1369,7 +1369,7 @@
                         <width>51</width>
                         <height>41</height>
                         <aspectratio>keep</aspectratio>
-                        <texture>$INFO[ListItem.Property(logo)]</texture>
+                        <texture fallback="transparent.png">$INFO[ListItem.Property(logo)]</texture>
                         <visible>!String.IsEmpty(ListItem.Property(logo))</visible>
                     </control>
                     <control type="label">
@@ -1458,7 +1458,7 @@
                         <width>51</width>
                         <height>41</height>
                         <aspectratio>keep</aspectratio>
-                        <texture>$INFO[ListItem.Property(logo)]</texture>
+                        <texture fallback="transparent.png">$INFO[ListItem.Property(logo)]</texture>
                         <visible>!String.IsEmpty(ListItem.Property(logo))</visible>
                     </control>
                     <control type="label">

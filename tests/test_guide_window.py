@@ -1,4 +1,6 @@
 import os
+import struct
+import zlib
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 
@@ -3338,7 +3340,9 @@ def test_skin_strip_has_no_panel_and_no_placeholder_tiles():
     diffuses = [c.findtext('colordiffuse') for c in strip.iter('control')]
     assert 'ff181818' not in diffuses
     for texture in strip.iter('texture'):
-        assert texture.get('fallback') is None
+        # A transparent fallback (bug: failed logo keeps the last one) is
+        # not a placeholder tile.
+        assert texture.get('fallback') in (None, 'transparent.png')
     root = ET.parse(_SKIN_XML).getroot()
     assert root.findtext('backgroundcolor') == 'ff0e0e10'
 
@@ -4311,7 +4315,31 @@ def test_skin_strip_preview_images_hidden_without_their_image():
     for image in previews:
         prop = 'strip_image' if 'strip_image' in image.findtext('texture') else 'strip_channel_logo'
         assert '!String.IsEmpty(Window.Property(%s))' % prop in image.findtext('visible')
-        assert image.find('texture').get('fallback') is None
+        assert image.find('texture').get('fallback') == 'transparent.png'
+
+
+def test_skin_logo_and_preview_images_fall_back_to_a_transparent_texture():
+    # Kodi keeps the last texture when a new one fails to load (a logo URL
+    # that 404s), so without a fallback the strip, the Channel column and
+    # the Channel panel would show the previous channel's logo. A fully
+    # transparent fallback leaves only the empty tile or backing.
+    root, _by_id = _skin_by_id()
+    dynamic = [t for t in root.iter('texture') if (t.text or '').startswith('$INFO[')
+               and any(p in t.text for p in ('ListItem.Property(logo)', 'strip_channel_logo', 'strip_image'))]
+    assert len(dynamic) == 7  # strip preview x2 and logo tile, column x2, panel x2
+    for texture in dynamic:
+        assert texture.get('fallback') == 'transparent.png', texture.text
+    media_dir = os.path.join(os.path.dirname(_SKIN_XML), '..', 'media')
+    with open(os.path.join(media_dir, 'transparent.png'), 'rb') as f:
+        data = f.read()
+    assert data.startswith(b'\x89PNG\r\n\x1a\n')
+    width, height, depth, colour_type = struct.unpack('>IIBB', data[16:26])
+    assert (depth, colour_type) == (8, 6)  # 8-bit RGBA
+    idat = data.index(b'IDAT')
+    length = struct.unpack('>I', data[idat - 4:idat])[0]
+    pixels = zlib.decompress(data[idat + 4:idat + 4 + length])
+    rows = [pixels[r * (1 + 4 * width) + 1:(r + 1) * (1 + 4 * width)] for r in range(height)]
+    assert all(row[3::4] == b'\x00' * width for row in rows)  # alpha 0 everywhere
 
 
 def test_a_modal_loop_that_ends_without_close_stops_the_now_tick(tmp_path):
