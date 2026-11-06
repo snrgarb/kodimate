@@ -770,6 +770,8 @@ def test_left_at_retention_floor_off_screen_target_is_a_no_op(tmp_path):
 
 
 def test_back_closes_window(tmp_path):
+    # Back from the column opens the Groups list, Back there returns to the
+    # Channel panel's channel rows, and Back on those closes (issue #88).
     conn = _conn(tmp_path)
     try:
         pid = _provider(conn)
@@ -777,6 +779,9 @@ def test_back_closes_window(tmp_path):
         window = _window(conn)
         closed = []
         window.close = lambda: closed.append(True)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))
+        assert closed == []
         window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))
         assert closed == [True]
     finally:
@@ -1417,13 +1422,13 @@ def test_reentering_oninit_applies_deferred_refresh(tmp_path):
         conn.close()
 
 
-def test_default_filter_is_all_groups(tmp_path):
+def test_default_filter_is_all_channels(tmp_path):
     conn = _conn(tmp_path)
     try:
         pid = _provider(conn)
         _channel(conn, pid, "a", "Alpha", 0)
         window = _window(conn)
-        assert window.getProperty('guide_filter') == 'String 32141'
+        assert window.getProperty('guide_filter') == 'String 32038'
     finally:
         conn.close()
 
@@ -1472,7 +1477,7 @@ def test_provider_filter_unknown_provider_id_falls_back_to_all_label(tmp_path):
         window = GuideWindow('script-kodimate-guide.xml', '/addon', 'Main', '1080i',
                               conn=conn, provider_id=999)
         window.onInit()
-        assert window.getProperty('guide_filter') == 'String 32141'
+        assert window.getProperty('guide_filter') == 'String 32038'
         assert window._channel_rows == []
     finally:
         conn.close()
@@ -1586,9 +1591,11 @@ def test_empty_favourites_filter_is_a_no_op_grid_no_exceptions(tmp_path):
         for action_id in (xbmcgui.ACTION_MOVE_LEFT, xbmcgui.ACTION_MOVE_RIGHT,
                            xbmcgui.ACTION_MOVE_UP, xbmcgui.ACTION_MOVE_DOWN):
             window.onAction(xbmcgui.Action(action_id))
+        assert window._zone == 'column'  # Right on an empty channel panel
         closed = []
         window.close = lambda: closed.append(True)
-        window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))
+        for _ in range(3):  # column -> Groups list -> channel rows -> close
+            window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))
         assert closed == [True]
     finally:
         conn.close()
@@ -1622,29 +1629,93 @@ def test_rail_selected_property_set_to_livetv(tmp_path):
         conn.close()
 
 
-def test_left_from_column_opens_panel_with_active_row_selected(tmp_path):
+def _sports_setup(conn):
+    """P1 with Alpha (no group) and Beta in 'Sports'. Groups list rows:
+    All channels, Favourites, P1, Sports."""
+    pid = _provider(conn, name="P1")
+    gid = conn.execute(
+        "INSERT INTO channel_group (provider_id, name, sort_order) VALUES (?, 'Sports', 0)",
+        (pid,),
+    ).lastrowid
+    _channel(conn, pid, "a", "Alpha", 0)
+    cid_b = _channel(conn, pid, "b", "Beta", 1)
+    conn.execute("UPDATE channel SET group_id = ? WHERE id = ?", (gid, cid_b))
+    return pid, gid
+
+
+def _panel_labels(window, control_id):
+    return [item.getLabel() for item in window.getControl(control_id)._items]
+
+
+def test_after_init_channel_panel_lists_filter_channels_with_column_channel_selected(tmp_path):
     conn = _conn(tmp_path)
     try:
-        pid = _provider(conn, name="P1")
-        gid = conn.execute(
-            "INSERT INTO channel_group (provider_id, name, sort_order) VALUES (?, 'Sports', 0)",
-            (pid,),
-        ).lastrowid
+        pid = _provider(conn)
         _channel(conn, pid, "a", "Alpha", 0)
-        cid_b = _channel(conn, pid, "b", "Beta", 1)
-        conn.execute("UPDATE channel SET group_id = ? WHERE id = ?", (gid, cid_b))
+        cid_b = _channel(conn, pid, "b", "Beta Sports", 1)
+        _channel(conn, pid, "c", "Gamma", 2)
+        conn.execute("UPDATE channel SET logo_url = 'http://l/b.png' WHERE id = ?", (cid_b,))
+        window = GuideWindow('script-kodimate-guide.xml', '/addon', 'Main', '1080i',
+                              conn=conn, focus_channel_id=cid_b)
+        window.onInit()
+
+        rows = window.getControl(win_guide.PANEL_CHANNELS_ID)
+        assert _panel_labels(window, win_guide.PANEL_CHANNELS_ID) == ['Alpha', 'Beta Sports', 'Gamma']
+        assert rows.getSelectedPosition() == 1
+        assert window.getControl(CHANNEL_LIST_ID).getSelectedPosition() == 1
+        beta = rows.getListItem(1)
+        assert beta.getProperty('number') == str(window._channel_rows[1]['number'])
+        assert beta.getProperty('logo') == 'http://l/b.png'
+        assert beta.getProperty('initials') == 'BS'
+        assert window.getProperty('panel_mode') == 'channels'
+        assert window.getProperty('guide_filter') == 'String 32038'
+    finally:
+        conn.close()
+
+
+def test_channel_panel_header_shows_group_filter_name(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid, gid = _sports_setup(conn)
+        window = GuideWindow('script-kodimate-guide.xml', '/addon', 'Main', '1080i',
+                              conn=conn, group_id=gid, provider_id=pid)
+        window.onInit()
+        assert window.getProperty('guide_filter') == 'Sports'
+        assert _panel_labels(window, win_guide.PANEL_CHANNELS_ID) == ['Beta']
+    finally:
+        conn.close()
+
+
+def test_channel_panel_marks_playing_channel(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        _channel(conn, pid, "b", "Beta", 1)
+        autoplay.remember_last_channel(conn, pid, "b")
         window = _window(conn)
-        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))  # column -> panel
-        panel = window.getControl(win_guide.PANEL_LIST_ID)
-        panel.selectItem(3)  # 'Sports'
-        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_RIGHT))  # applies filter, panel -> column
+        rows = window.getControl(win_guide.PANEL_CHANNELS_ID)
+        assert [item.getProperty('playing') for item in rows._items] == ['0', '1']
+    finally:
+        conn.close()
+
+
+def test_left_from_column_focuses_channel_rows_on_the_same_channel(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        for i, name in enumerate(("Alpha", "Beta", "Gamma")):
+            _channel(conn, pid, name.lower(), name, i)
+        window = _window(conn)
+        window.getControl(CHANNEL_LIST_ID).selectItem(2)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_DOWN))
 
         window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))
 
         assert window._zone == 'panel'
-        assert window.getFocusId() == win_guide.PANEL_LIST_ID
-        assert panel.getSelectedPosition() == 3
-        assert panel.getListItem(3).getProperty('active') == '1'
+        assert window.getFocusId() == win_guide.PANEL_CHANNELS_ID
+        assert window.getControl(win_guide.PANEL_CHANNELS_ID).getSelectedPosition() == 2
+        assert window.getProperty('panel_mode') == 'channels'
     finally:
         conn.close()
 
@@ -1677,12 +1748,78 @@ def test_right_from_rail_returns_to_panel(tmp_path):
         window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_RIGHT))
 
         assert window._zone == 'panel'
-        assert window.getFocusId() == win_guide.PANEL_LIST_ID
+        assert window.getFocusId() == win_guide.PANEL_CHANNELS_ID
     finally:
         conn.close()
 
 
-def test_after_init_panel_lists_all_favourites_and_provider_groups(tmp_path):
+def test_right_on_channel_row_selects_it_in_the_column(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        for i, name in enumerate(("Alpha", "Beta", "Gamma")):
+            _channel(conn, pid, name.lower(), name, i)
+        window = _window(conn)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))  # column -> panel
+        window.getControl(win_guide.PANEL_CHANNELS_ID).selectItem(2)
+
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_RIGHT))
+
+        assert window._zone == 'column'
+        assert window.getFocusId() == CHANNEL_LIST_ID
+        assert window.getControl(CHANNEL_LIST_ID).getSelectedPosition() == 2
+        assert window.getProperty('strip_channel_name') == 'Gamma'
+    finally:
+        conn.close()
+
+
+def test_ok_on_channel_row_selects_it_in_the_column_and_watches_it(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        _channel(conn, pid, "b", "Beta", 1)
+        window, _dialog_cls, playback_cls = _guide_window_with_fakes(conn, None)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))  # column -> panel
+        window.getControl(win_guide.PANEL_CHANNELS_ID).selectItem(1)
+
+        window.onClick(win_guide.PANEL_CHANNELS_ID)
+
+        assert window.getControl(CHANNEL_LIST_ID).getSelectedPosition() == 1
+        assert playback_cls.opened_with['snapshot']['channel_key'] == 'b'
+        assert window._zone == 'column'
+        assert window.getFocusId() == CHANNEL_LIST_ID
+    finally:
+        conn.close()
+
+
+def test_ok_on_header_opens_groups_list_with_active_row_selected(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid, gid = _sports_setup(conn)
+        window = GuideWindow('script-kodimate-guide.xml', '/addon', 'Main', '1080i',
+                              conn=conn, group_id=gid, provider_id=pid)
+        window.onInit()
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))  # column -> panel
+        window.setFocusId(win_guide.PANEL_HEADER_ID)  # Up from the first row (skin)
+
+        window.onClick(win_guide.PANEL_HEADER_ID)
+
+        groups = window.getControl(win_guide.PANEL_LIST_ID)
+        assert window.getProperty('panel_mode') == 'groups'
+        assert window._zone == 'panel'
+        assert window.getFocusId() == win_guide.PANEL_LIST_ID
+        assert _panel_labels(window, win_guide.PANEL_LIST_ID) == [
+            'String 32038', 'String 32039', 'P1', 'Sports',
+        ]
+        assert groups.getSelectedPosition() == 3
+        assert [item.getProperty('active') for item in groups._items] == ['0', '0', '0', '1']
+        assert window.getProperty('guide_filter') == 'Sports'
+    finally:
+        conn.close()
+
+
+def test_after_init_groups_list_lists_all_favourites_and_provider_groups(tmp_path):
     conn = _conn(tmp_path)
     try:
         pid = _provider(conn, name="P1")
@@ -1696,89 +1833,105 @@ def test_after_init_panel_lists_all_favourites_and_provider_groups(tmp_path):
 
         panel = window.getControl(win_guide.PANEL_LIST_ID)
         labels = [item.getLabel() for item in panel._items]
-        assert labels == ['String 32141', 'String 32039', 'P1', 'Sports']
+        assert labels == ['String 32038', 'String 32039', 'P1', 'Sports']
         assert panel.getSelectedPosition() == 0
         active_flags = [item.getProperty('active') for item in panel._items]
         assert active_flags == ['1', '0', '0', '0']
-        assert window.getProperty('panel_mode') == ''
+        assert window.getProperty('panel_mode') == 'channels'
         assert window.getProperty('panel_heading') == ''
     finally:
         conn.close()
 
 
-def test_hint_bar_matches_panel_zone_after_left(tmp_path):
+def test_ok_on_group_row_applies_filter_and_returns_to_channel_rows(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        _sports_setup(conn)
+        window = _window(conn)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))  # column -> panel
+        window.onClick(win_guide.PANEL_HEADER_ID)  # Groups list
+        original_viewport = window._viewport_start
+        groups = window.getControl(win_guide.PANEL_LIST_ID)
+        groups.selectItem(3)  # 'Sports'
+
+        window.onClick(win_guide.PANEL_LIST_ID)
+
+        assert window.getProperty('guide_filter') == 'Sports'
+        assert window._viewport_start == original_viewport
+        assert [item.getLabel() for item in window.getControl(CHANNEL_LIST_ID)._items] == ['Beta']
+        assert window.getProperty('strip_channel_name') == 'Beta'
+        assert window.getProperty('panel_mode') == 'channels'
+        assert window._zone == 'panel'
+        assert window.getFocusId() == win_guide.PANEL_CHANNELS_ID
+        assert _panel_labels(window, win_guide.PANEL_CHANNELS_ID) == ['Beta']
+        assert window.getControl(win_guide.PANEL_CHANNELS_ID).getSelectedPosition() == 0
+        assert groups.getListItem(3).getProperty('active') == '1'
+        assert groups.getListItem(0).getProperty('active') == '0'
+    finally:
+        conn.close()
+
+
+def test_right_on_group_row_applies_filter_and_returns_to_channel_rows(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        _sports_setup(conn)
+        window = _window(conn)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))  # column -> Groups list
+        window.getControl(win_guide.PANEL_LIST_ID).selectItem(3)  # 'Sports'
+
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_RIGHT))
+
+        assert window.getProperty('guide_filter') == 'Sports'
+        assert [row['name'] for row in window._channel_rows] == ['Beta']
+        assert window.getProperty('panel_mode') == 'channels'
+        assert window.getFocusId() == win_guide.PANEL_CHANNELS_ID
+        assert _panel_labels(window, win_guide.PANEL_CHANNELS_ID) == ['Beta']
+    finally:
+        conn.close()
+
+
+def test_ok_on_favourites_row_applies_favourites_filter(tmp_path):
     conn = _conn(tmp_path)
     try:
         pid = _provider(conn)
         _channel(conn, pid, "a", "Alpha", 0)
+        _channel(conn, pid, "b", "Beta", 1)
+        channels.set_favourite(conn, pid, "b", True)
         window = _window(conn)
-        addon = xbmcaddon.Addon()
-
-        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))  # column -> panel
-
-        assert window.getProperty('hint1_verb') == addon.getLocalizedString(guide.STR_HINT_SELECT)
-        assert window.getProperty('hint2_verb') == addon.getLocalizedString(guide.STR_HINT_CHANNELS)
-        assert window.getProperty('hint2_icon') == u'→'
-    finally:
-        conn.close()
-
-
-def test_ok_on_group_row_applies_filter_updates_column_and_strip_stays_in_panel(tmp_path):
-    conn = _conn(tmp_path)
-    try:
-        pid = _provider(conn, name="P1")
-        gid = conn.execute(
-            "INSERT INTO channel_group (provider_id, name, sort_order) VALUES (?, 'Sports', 0)",
-            (pid,),
-        ).lastrowid
-        _channel(conn, pid, "a", "Alpha", 0)
-        cid_b = _channel(conn, pid, "b", "Beta", 1)
-        conn.execute("UPDATE channel SET group_id = ? WHERE id = ?", (gid, cid_b))
-        window = _window(conn)
-        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))  # column -> panel
-        original_viewport = window._viewport_start
-        panel = window.getControl(win_guide.PANEL_LIST_ID)
-        panel.selectItem(3)  # 'Sports'
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))  # column -> Groups list
+        window.getControl(win_guide.PANEL_LIST_ID).selectItem(1)  # Favourites
 
         window.onClick(win_guide.PANEL_LIST_ID)
 
-        assert [row['name'] for row in window._channel_rows] == ['Beta']
-        assert window._top_row == 0
-        assert window._viewport_start == original_viewport
-        assert window.getProperty('guide_filter') == 'Sports'
-        assert window._zone == 'panel'
-        assert window.getFocusId() == win_guide.PANEL_LIST_ID
-        assert panel.getSelectedPosition() == 3
-        assert panel.getListItem(3).getProperty('active') == '1'
+        assert window.getProperty('guide_filter') == 'String 32039'
+        assert _panel_labels(window, win_guide.PANEL_CHANNELS_ID) == ['Beta']
         assert [item.getLabel() for item in window.getControl(CHANNEL_LIST_ID)._items] == ['Beta']
-        assert window.getProperty('strip_channel_name') == 'Beta'
     finally:
         conn.close()
 
 
-def test_right_on_group_row_applies_filter_and_focuses_column(tmp_path):
+def test_back_in_groups_list_returns_to_channel_rows_without_change(tmp_path):
     conn = _conn(tmp_path)
     try:
-        pid = _provider(conn, name="P1")
-        gid = conn.execute(
-            "INSERT INTO channel_group (provider_id, name, sort_order) VALUES (?, 'Sports', 0)",
-            (pid,),
-        ).lastrowid
-        _channel(conn, pid, "a", "Alpha", 0)
-        cid_b = _channel(conn, pid, "b", "Beta", 1)
-        conn.execute("UPDATE channel SET group_id = ? WHERE id = ?", (gid, cid_b))
+        _sports_setup(conn)
         window = _window(conn)
+        window.getControl(CHANNEL_LIST_ID).selectItem(1)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_DOWN))
         window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))  # column -> panel
-        panel = window.getControl(win_guide.PANEL_LIST_ID)
-        panel.selectItem(3)  # 'Sports'
+        window.onClick(win_guide.PANEL_HEADER_ID)  # Groups list
+        window.getControl(win_guide.PANEL_LIST_ID).selectItem(3)  # 'Sports', not picked
+        closed = []
+        window.close = lambda: closed.append(True)
 
-        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_RIGHT))
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))
 
-        assert [row['name'] for row in window._channel_rows] == ['Beta']
-        assert window.getProperty('guide_filter') == 'Sports'
-        assert window._zone == 'column'
-        assert window.getFocusId() == CHANNEL_LIST_ID
-        assert window.getControl(CHANNEL_LIST_ID).getSelectedPosition() == 0
+        assert closed == []
+        assert window.getProperty('panel_mode') == 'channels'
+        assert window._zone == 'panel'
+        assert window.getFocusId() == win_guide.PANEL_CHANNELS_ID
+        assert window.getControl(win_guide.PANEL_CHANNELS_ID).getSelectedPosition() == 1
+        assert window.getProperty('guide_filter') == 'String 32038'
+        assert _panel_labels(window, win_guide.PANEL_CHANNELS_ID) == ['Alpha', 'Beta']
     finally:
         conn.close()
 
@@ -1794,27 +1947,28 @@ def test_ok_on_provider_header_collapses_and_expands(tmp_path):
         cid = _channel(conn, pid, "a", "Alpha", 0)
         conn.execute("UPDATE channel SET group_id = ? WHERE id = ?", (gid, cid))
         window = _window(conn)
-        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))  # column -> panel
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))  # column -> Groups list
         panel = window.getControl(win_guide.PANEL_LIST_ID)
         panel.selectItem(2)  # provider header 'P1'
 
         window.onClick(win_guide.PANEL_LIST_ID)
 
         labels = [item.getLabel() for item in panel._items]
-        assert labels == ['String 32141', 'String 32039', 'P1']
+        assert labels == ['String 32038', 'String 32039', 'P1']
         assert panel.getSelectedPosition() == 2
         assert window.getFocusId() == win_guide.PANEL_LIST_ID
         assert window._zone == 'panel'
+        assert window.getProperty('panel_mode') == 'groups'
 
         window.onClick(win_guide.PANEL_LIST_ID)
 
         labels = [item.getLabel() for item in panel._items]
-        assert labels == ['String 32141', 'String 32039', 'P1', 'Sports']
+        assert labels == ['String 32038', 'String 32039', 'P1', 'Sports']
     finally:
         conn.close()
 
 
-def test_right_on_provider_header_focuses_column_without_changing_filter(tmp_path):
+def test_right_on_provider_header_returns_to_channel_rows_without_changing_filter(tmp_path):
     conn = _conn(tmp_path)
     try:
         pid = _provider(conn, name="P1")
@@ -1825,18 +1979,54 @@ def test_right_on_provider_header_focuses_column_without_changing_filter(tmp_pat
         cid = _channel(conn, pid, "a", "Alpha", 0)
         conn.execute("UPDATE channel SET group_id = ? WHERE id = ?", (gid, cid))
         window = _window(conn)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))  # column -> Groups list
+        window.getControl(win_guide.PANEL_LIST_ID).selectItem(2)  # provider header 'P1'
+
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_RIGHT))
+
+        assert window._zone == 'panel'
+        assert window.getProperty('panel_mode') == 'channels'
+        assert window.getFocusId() == win_guide.PANEL_CHANNELS_ID
+        assert window._group_id is None
+        assert window._favourites is False
+        assert window._collapsed == set()
+        assert window.getProperty('guide_filter') == 'String 32038'
+    finally:
+        conn.close()
+
+
+def test_right_on_panel_header_focuses_column(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        window = _window(conn)
         window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))  # column -> panel
-        panel = window.getControl(win_guide.PANEL_LIST_ID)
-        panel.selectItem(2)  # provider header 'P1'
+        window.setFocusId(win_guide.PANEL_HEADER_ID)
 
         window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_RIGHT))
 
         assert window._zone == 'column'
         assert window.getFocusId() == CHANNEL_LIST_ID
-        assert window._group_id is None
-        assert window._favourites is False
-        assert window._collapsed == set()
-        assert window.getProperty('guide_filter') == 'String 32141'
+    finally:
+        conn.close()
+
+
+def test_back_from_column_opens_groups_list_with_focus_in_it(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        _sports_setup(conn)
+        window = _window(conn)
+        closed = []
+        window.close = lambda: closed.append(True)
+
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))
+
+        assert closed == []
+        assert window._zone == 'panel'
+        assert window.getProperty('panel_mode') == 'groups'
+        assert window.getFocusId() == win_guide.PANEL_LIST_ID
+        assert window.getControl(win_guide.PANEL_LIST_ID).getSelectedPosition() == 0  # All channels
     finally:
         conn.close()
 
@@ -1856,6 +2046,173 @@ def test_back_in_panel_closes_window(tmp_path):
         assert closed == [True]
         assert window._group_id is None
         assert window._favourites is False
+    finally:
+        conn.close()
+
+
+def test_back_on_panel_header_closes_window(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        window = _window(conn)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))  # column -> panel
+        window.setFocusId(win_guide.PANEL_HEADER_ID)
+        closed = []
+        window.close = lambda: closed.append(True)
+
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))
+
+        assert closed == [True]
+    finally:
+        conn.close()
+
+
+def _hint_verbs(window):
+    return [window.getProperty('hint%d_verb' % n) for n in range(1, 6)]
+
+
+def _hint_textures(window):
+    return [window.getProperty('hint%d_texture' % n) for n in range(1, 6)]
+
+
+def test_hint_slots_on_channel_rows_read_ok_watch_right_guide_back_close(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        window = _window(conn)
+
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))  # column -> panel
+
+        assert _hint_verbs(window) == ['String 32131', 'String 32082', 'String 32099', '', '']
+        assert _hint_textures(window) == ['hint_ok.png', 'hint_right.png', 'hint_back.png', '', '']
+        assert window.getProperty('hint3_key') == 'Back'
+    finally:
+        conn.close()
+
+
+def test_hint_slots_follow_focus_onto_the_panel_header_and_back(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        window = _window(conn)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))  # column -> panel
+
+        window.setFocusId(win_guide.PANEL_HEADER_ID)  # the skin's Up from the first row
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_UP))
+
+        assert _hint_verbs(window) == ['String 32132', 'String 32099', '', '', '']
+
+        window.setFocusId(win_guide.PANEL_CHANNELS_ID)  # the skin's Down from the header
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_DOWN))
+
+        assert _hint_verbs(window) == ['String 32131', 'String 32082', 'String 32099', '', '']
+    finally:
+        conn.close()
+
+
+def test_hint_slots_in_groups_list_read_ok_select_back_channels(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        window = _window(conn)
+
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))  # column -> Groups list
+
+        assert _hint_verbs(window) == ['String 32142', 'String 32138', '', '', '']
+        assert _hint_textures(window) == ['hint_ok.png', 'hint_back.png', '', '', '']
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_DOWN))
+        assert _hint_verbs(window) == ['String 32142', 'String 32138', '', '', '']
+    finally:
+        conn.close()
+
+
+@pytest.mark.parametrize('zone_action', [None, xbmcgui.ACTION_MOVE_RIGHT])
+def test_hint_slots_in_column_and_grid_read_ok_watch_back_groups_time_info_favourite(tmp_path, zone_action):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        window = _window(conn)
+        if zone_action is not None:
+            window.onAction(xbmcgui.Action(zone_action))  # column -> grid
+
+        assert _hint_verbs(window) == [
+            'String 32131', 'String 32132', 'String 32133', 'String 32134', 'String 32135',
+        ]
+        assert _hint_textures(window) == [
+            'hint_ok.png', 'hint_back.png', 'hint_lr.png', 'hint_info.png', 'hint_star.png',
+        ]
+        assert window.getProperty('hint2_key') == 'Back'
+    finally:
+        conn.close()
+
+
+def test_toggling_favourite_under_favourites_filter_relists_channel_rows(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        _channel(conn, pid, "b", "Beta", 1)
+        channels.set_favourite(conn, pid, "a", True)
+        channels.set_favourite(conn, pid, "b", True)
+        window = GuideWindow('script-kodimate-guide.xml', '/addon', 'Main', '1080i',
+                              conn=conn, favourites=True)
+        window.onInit()
+
+        window.onAction(xbmcgui.Action(win_guide._ACTION_LONG_PRESS_OK))
+
+        assert _panel_labels(window, win_guide.PANEL_CHANNELS_ID) == ['Beta']
+    finally:
+        conn.close()
+
+
+def test_generation_change_relists_channel_rows_keeping_selected_channel(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "b", "Beta", 1)
+        _channel(conn, pid, "c", "Gamma", 2)
+        window = _window(conn)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))  # column -> panel
+        window.getControl(win_guide.PANEL_CHANNELS_ID).selectItem(1)  # Gamma
+
+        _channel(conn, pid, "a", "Alpha", 0)
+        _bump_generation(2)
+        _notify_refreshed(window)
+
+        assert _panel_labels(window, win_guide.PANEL_CHANNELS_ID) == ['Alpha', 'Beta', 'Gamma']
+        assert window.getControl(win_guide.PANEL_CHANNELS_ID).getSelectedPosition() == 2
+    finally:
+        conn.close()
+
+
+def test_generation_change_under_modal_relists_channel_rows_after_it_closes(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        window, _dialog_cls, _playback_cls = _guide_window_with_fakes(conn, None)
+        seen = {}
+
+        class _Playback(_FakePlaybackWindow):
+            @classmethod
+            def open(cls, **kwargs):
+                _channel(conn, pid, "b", "Beta", 1)
+                _bump_generation(2)
+                _notify_refreshed(window)
+                seen['during'] = _panel_labels(window, win_guide.PANEL_CHANNELS_ID)
+                return cls()
+
+        window.playback_cls = _Playback
+
+        window.onClick(CHANNEL_LIST_ID)  # column OK -> playback (modal)
+
+        assert seen['during'] == ['Alpha']
+        assert _panel_labels(window, win_guide.PANEL_CHANNELS_ID) == ['Alpha', 'Beta']
     finally:
         conn.close()
 
@@ -1885,7 +2242,7 @@ def test_refresh_in_place_relists_panel_and_keeps_active_filter(tmp_path):
         _notify_refreshed(window)
 
         labels = [item.getLabel() for item in panel._items]
-        assert labels == ['String 32141', 'String 32039', 'P1', 'Sports', 'News']
+        assert labels == ['String 32038', 'String 32039', 'P1', 'Sports', 'News']
         assert window.getProperty('guide_filter') == 'Sports'
         active_index = labels.index('Sports')
         assert panel.getListItem(active_index).getProperty('active') == '1'
@@ -1922,7 +2279,7 @@ def test_refresh_in_place_selects_active_group_row_not_its_old_position(tmp_path
         _notify_refreshed(window)
 
         labels = [item.getLabel() for item in panel._items]
-        assert labels == ['String 32141', 'String 32039', 'P1', 'Alpha', 'Sports']
+        assert labels == ['String 32038', 'String 32039', 'P1', 'Alpha', 'Sports']
         assert window.getProperty('guide_filter') == 'Sports'
         sports_index = labels.index('Sports')
         assert panel.getSelectedPosition() == sports_index
@@ -1954,7 +2311,7 @@ def test_refresh_in_place_drops_removed_group_keeps_active_filter_selected(tmp_p
         window.onInit()
         panel = window.getControl(win_guide.PANEL_LIST_ID)
         assert [item.getLabel() for item in panel._items] == [
-            'String 32141', 'String 32039', 'P1', 'News', 'Sports',
+            'String 32038', 'String 32039', 'P1', 'News', 'Sports',
         ]
 
         conn.execute("UPDATE channel SET stale_since = '2026-01-01T00:00:00' WHERE id = ?", (cid_b,))
@@ -1963,7 +2320,7 @@ def test_refresh_in_place_drops_removed_group_keeps_active_filter_selected(tmp_p
         _notify_refreshed(window)
 
         labels = [item.getLabel() for item in panel._items]
-        assert labels == ['String 32141', 'String 32039', 'P1', 'Sports']
+        assert labels == ['String 32038', 'String 32039', 'P1', 'Sports']
         assert window.getProperty('guide_filter') == 'Sports'
         sports_index = labels.index('Sports')
         assert panel.getSelectedPosition() == sports_index
@@ -1987,7 +2344,7 @@ def test_refresh_in_place_keeps_collapsed_provider_header_across_relist(tmp_path
         panel = window.getControl(win_guide.PANEL_LIST_ID)
         panel.selectItem(2)  # provider header 'P1'
         window.onClick(win_guide.PANEL_LIST_ID)  # collapse
-        assert [item.getLabel() for item in panel._items] == ['String 32141', 'String 32039', 'P1']
+        assert [item.getLabel() for item in panel._items] == ['String 32038', 'String 32039', 'P1']
 
         news_gid = conn.execute(
             "INSERT INTO channel_group (provider_id, name, sort_order) VALUES (?, 'News', 1)",
@@ -1999,7 +2356,7 @@ def test_refresh_in_place_keeps_collapsed_provider_header_across_relist(tmp_path
         _notify_refreshed(window)
 
         labels = [item.getLabel() for item in panel._items]
-        assert labels == ['String 32141', 'String 32039', 'P1']
+        assert labels == ['String 32038', 'String 32039', 'P1']
     finally:
         conn.close()
 
@@ -2053,7 +2410,7 @@ def test_generation_change_under_modal_relists_panel_and_keeps_active_filter(tmp
         window.onClick(CHANNEL_LIST_ID)
 
         labels = [item.getLabel() for item in panel._items]
-        assert labels == ['String 32141', 'String 32039', 'P1', 'Alpha', 'Sports']
+        assert labels == ['String 32038', 'String 32039', 'P1', 'Alpha', 'Sports']
         assert window.getProperty('guide_filter') == 'Sports'
         sports_index = labels.index('Sports')
         assert panel.getSelectedPosition() == sports_index
@@ -2104,7 +2461,7 @@ def test_generation_change_under_modal_deleting_active_group_falls_back_to_all(t
 
         window.onClick(CHANNEL_LIST_ID)
 
-        assert window.getProperty('guide_filter') == 'String 32141'
+        assert window.getProperty('guide_filter') == 'String 32038'
         assert panel.getSelectedPosition() == 0
         assert panel.getListItem(0).getProperty('active') == '1'
     finally:
@@ -2153,7 +2510,7 @@ def test_generation_change_falls_back_to_all_when_group_vanishes(tmp_path):
         assert window._group_id is None
         assert window._favourites is False
         assert window._provider_id is None
-        assert window.getProperty('guide_filter') == 'String 32141'
+        assert window.getProperty('guide_filter') == 'String 32038'
         assert window.getControl(CHANNEL_LIST_ID).getSelectedPosition() == -1
         assert window._top_row == 0
     finally:
@@ -2186,7 +2543,7 @@ def test_generation_change_falls_back_and_reselects_all_row_in_panel(tmp_path):
         window.onInit()
         panel = window.getControl(win_guide.PANEL_LIST_ID)
         assert [item.getLabel() for item in panel._items] == [
-            'String 32141', 'String 32039', 'P1', 'Sports', 'News',
+            'String 32038', 'String 32039', 'P1', 'Sports', 'News',
         ]
         panel.selectItem(3)  # 'Sports'
 
@@ -2195,7 +2552,7 @@ def test_generation_change_falls_back_and_reselects_all_row_in_panel(tmp_path):
         _bump_generation(2)
         _notify_refreshed(window)
 
-        assert window.getProperty('guide_filter') == 'String 32141'
+        assert window.getProperty('guide_filter') == 'String 32038'
         labels = [item.getLabel() for item in panel._items]
         assert 'Sports' not in labels
         assert panel.getSelectedPosition() == 0
@@ -2266,7 +2623,7 @@ def test_no_cell_highlighted_while_in_column_zone(tmp_path):
         conn.close()
 
 
-def test_back_from_grid_moves_to_column_without_closing(tmp_path):
+def test_back_from_grid_opens_groups_list_and_clears_the_cursor(tmp_path):
     conn = _conn(tmp_path)
     try:
         pid = _provider(conn)
@@ -2284,33 +2641,15 @@ def test_back_from_grid_moves_to_column_without_closing(tmp_path):
 
         window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))
 
-        assert window._zone == 'column'
         assert closed == []
-        assert window.getFocusId() == CHANNEL_LIST_ID
+        assert window._zone == 'panel'
+        assert window.getProperty('panel_mode') == 'groups'
+        assert window.getFocusId() == win_guide.PANEL_LIST_ID
         cell = window._row_cells[0][0]
         image, _label, _desc = window._pool[0][cell['pool_index']]
         assert image._color_diffuse != 'FF3A6EA5'
-        assert window.getProperty('hint4_texture') == 'hint_info.png'
-        assert window.getProperty('hint5_texture') == 'hint_star.png'
-    finally:
-        conn.close()
-
-
-def test_back_from_column_closes_window(tmp_path):
-    # Same assertion as test_back_closes_window, phrased for the zone the
-    # Back/close mapping is keyed on (see guide.back_target).
-    conn = _conn(tmp_path)
-    try:
-        pid = _provider(conn)
-        _channel(conn, pid, "a", "Alpha", 0)
-        window = _window(conn)
-        assert window._zone == 'column'
-        closed = []
-        window.close = lambda: closed.append(True)
-
-        window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))
-
-        assert closed == [True]
+        assert window.getProperty('hint1_verb') == 'String 32142'
+        assert window.getProperty('hint2_texture') == 'hint_back.png'
     finally:
         conn.close()
 
@@ -3135,19 +3474,17 @@ def test_hint_bar_slot_properties_after_init(tmp_path):
         conn.close()
 
 
-def test_hint_bar_slot5_cleared_in_grid_zone(tmp_path):
+def test_hint_bar_slots_4_and_5_cleared_on_channel_rows(tmp_path):
     conn = _conn(tmp_path)
     try:
         pid = _provider(conn)
         _channel(conn, pid, "a", "Alpha", 0)
         window = _window(conn)
-        window._handle_right()
-        assert window.getProperty('hint2_texture') == 'hint_lr.png'
-        assert window.getProperty('hint3_texture') == 'hint_info.png'
-        assert window.getProperty('hint4_texture') == 'hint_star.png'
-        assert window.getProperty('hint5_key') == ''
-        assert window.getProperty('hint5_icon') == ''
-        assert window.getProperty('hint5_texture') == ''
+        window._handle_left()
+        for n in (4, 5):
+            assert window.getProperty('hint%d_key' % n) == ''
+            assert window.getProperty('hint%d_icon' % n) == ''
+            assert window.getProperty('hint%d_texture' % n) == ''
     finally:
         conn.close()
 

@@ -493,13 +493,23 @@ def test_zone_transition_unknown_action_raises():
 
 # -- back_target (issue #46 follow-up) --------------------------------------
 
-def test_back_target_grid_moves_to_column():
-    assert guide.back_target('grid') == 'column'
+@pytest.mark.parametrize('zone', ['column', 'grid'])
+def test_back_target_from_guide_opens_groups_list(zone):
+    assert guide.back_target(zone) == 'groups'
+    assert guide.back_target(zone, guide.PANEL_GROUPS) == 'groups'
 
 
-@pytest.mark.parametrize('zone', ['column', 'rail', 'panel'])
-def test_back_target_closes(zone):
-    assert guide.back_target(zone) == 'close'
+def test_back_target_groups_list_returns_to_channel_rows():
+    assert guide.back_target('panel', guide.PANEL_GROUPS) == 'channels'
+
+
+def test_back_target_channel_rows_close():
+    assert guide.back_target('panel') == 'close'
+    assert guide.back_target('panel', guide.PANEL_CHANNELS) == 'close'
+
+
+def test_back_target_rail_closes():
+    assert guide.back_target('rail') == 'close'
 
 
 def test_back_target_unknown_zone_raises():
@@ -784,17 +794,24 @@ def test_visible_rows_accounts_for_hint_bar_budget():
     assert guide.visible_rows(740, 98) == 7
 
 
+_GUIDE_ZONE_SLOTS = [
+    {'icon': u'OK', 'key': u'', 'verb': '32131', 'texture': u'hint_ok.png'},
+    {'icon': u'↩', 'key': u'Back', 'verb': '32132', 'texture': u'hint_back.png'},
+    {'icon': u'↔', 'key': u'', 'verb': '32133', 'texture': u'hint_lr.png'},
+    {'icon': u'i', 'key': u'Info', 'verb': '32134', 'texture': u'hint_info.png'},
+    {'icon': u'★', 'key': '32136', 'verb': '32135', 'texture': u'hint_star.png'},
+]
+
+
 def test_hint_text_column_zone():
     assert guide.hint_text('column', str) == (
-        u'OK 32131 · ← 32132 · → 32133 · Info 32134 · 32136 32135'
+        u'OK 32131 · Back 32132 · ↔ 32133 · Info 32134 · 32136 32135'
     )
 
 
 def test_hint_text_grid_zone():
-    # The grid's Left/Right hint is one bidirectional glyph (↔), not the
-    # column zone's two separate arrows -- updated for issue #56 follow-up.
     assert guide.hint_text('grid', str) == (
-        u'OK 32131 · ↔ 32133 · Info 32134 · 32136 32135'
+        u'OK 32131 · Back 32132 · ↔ 32133 · Info 32134 · 32136 32135'
     )
 
 
@@ -802,41 +819,76 @@ def test_hint_text_rail_zone():
     assert guide.hint_text('rail', str) == u'OK 32137'
 
 
-def test_hint_text_panel_zone():
-    assert guide.hint_text('panel', str) == u'OK 32142 · → 32138'
+def test_hint_text_panel_channel_rows():
+    assert guide.hint_text('panel', str) == u'OK 32131 · → 32082 · Back 32099'
 
 
-def test_hint_slots_column():
-    slots = guide.hint_slots('column', str)
-    assert slots == [
+def test_hint_text_groups_list():
+    assert guide.hint_text('panel', str, guide.PANEL_GROUPS) == u'OK 32142 · Back 32138'
+
+
+@pytest.mark.parametrize('zone', ['column', 'grid'])
+def test_hint_slots_guide_zones_ok_watch_back_groups_time_info_favourite(zone):
+    assert guide.hint_slots(zone, str) == _GUIDE_ZONE_SLOTS
+
+
+def test_hint_slots_panel_channel_rows_ok_watch_right_guide_back_close():
+    expected = [
         {'icon': u'OK', 'key': u'', 'verb': '32131', 'texture': u'hint_ok.png'},
-        {'icon': u'←', 'key': u'', 'verb': '32132', 'texture': u'hint_left.png'},
-        {'icon': u'→', 'key': u'', 'verb': '32133', 'texture': u'hint_right.png'},
-        {'icon': u'i', 'key': u'Info', 'verb': '32134', 'texture': u'hint_info.png'},
-        {'icon': u'★', 'key': '32136', 'verb': '32135', 'texture': u'hint_star.png'},
+        {'icon': u'→', 'key': u'', 'verb': '32082', 'texture': u'hint_right.png'},
+        {'icon': u'↩', 'key': u'Back', 'verb': '32099', 'texture': u'hint_back.png'},
+    ]
+    assert guide.hint_slots('panel', str) == expected
+    assert guide.hint_slots('panel', str, guide.PANEL_CHANNELS) == expected
+
+
+def test_hint_slots_panel_header_ok_groups_back_close():
+    assert guide.hint_slots('panel', str, guide.PANEL_HEADER) == [
+        {'icon': u'OK', 'key': u'', 'verb': '32132', 'texture': u'hint_ok.png'},
+        {'icon': u'↩', 'key': u'Back', 'verb': '32099', 'texture': u'hint_back.png'},
     ]
 
 
-def test_hint_slots_grid():
-    slots = guide.hint_slots('grid', str)
-    assert slots == [
-        {'icon': u'OK', 'key': u'', 'verb': '32131', 'texture': u'hint_ok.png'},
-        {'icon': u'↔', 'key': u'', 'verb': '32133', 'texture': u'hint_lr.png'},
-        {'icon': u'i', 'key': u'Info', 'verb': '32134', 'texture': u'hint_info.png'},
-        {'icon': u'★', 'key': '32136', 'verb': '32135', 'texture': u'hint_star.png'},
-    ]
-
-
-def test_hint_slots_panel():
-    assert guide.hint_slots('panel', str) == [
+def test_hint_slots_groups_list_ok_select_back_channels():
+    assert guide.hint_slots('panel', str, guide.PANEL_GROUPS) == [
         {'icon': u'OK', 'key': u'', 'verb': '32142', 'texture': u'hint_ok.png'},
-        {'icon': u'→', 'key': u'', 'verb': '32138', 'texture': u'hint_right.png'},
+        {'icon': u'↩', 'key': u'Back', 'verb': '32138', 'texture': u'hint_back.png'},
     ]
 
 
-def test_hint_slots_column_second_slot_is_left_groups():
-    slots = guide.hint_slots('column', str)
-    assert slots[1] == {'icon': u'←', 'key': u'', 'verb': '32132', 'texture': u'hint_left.png'}
+def test_hint_slots_rail_ok_open():
+    assert guide.hint_slots('rail', str) == [
+        {'icon': u'OK', 'key': u'', 'verb': '32137', 'texture': u'hint_ok.png'},
+    ]
+
+
+# -- channel_panel_rows (issue #88) ------------------------------------------
+
+def _channel_row(row_id, number, name, logo_url, provider_id=1, channel_key=None):
+    return {'id': row_id, 'number': number, 'name': name, 'logo_url': logo_url,
+            'provider_id': provider_id, 'channel_key': channel_key or str(row_id)}
+
+
+def test_channel_panel_rows_keep_order_and_fields():
+    rows = [_channel_row(1, 501, 'Fox Sports 501', 'http://l/1.png'),
+            _channel_row(2, 502, 'ESPN 1', None)]
+    assert guide.channel_panel_rows(rows, None) == [
+        {'id': 1, 'number': 501, 'name': 'Fox Sports 501', 'logo': 'http://l/1.png',
+         'playing': False, 'initials': 'FS'},
+        {'id': 2, 'number': 502, 'name': 'ESPN 1', 'logo': '', 'playing': False, 'initials': 'ESPN'},
+    ]
+
+
+def test_channel_panel_rows_mark_only_the_playing_channel():
+    rows = [_channel_row(1, 1, 'A', None, channel_key='a'),
+            _channel_row(2, 2, 'B', None, channel_key='b'),
+            _channel_row(3, 3, 'B', None, provider_id=2, channel_key='b')]
+    playing = [row['playing'] for row in guide.channel_panel_rows(rows, (1, 'b'))]
+    assert playing == [False, True, False]
+
+
+def test_channel_panel_rows_empty():
+    assert guide.channel_panel_rows([], (1, 'a')) == []
 
 
 def test_dim_color_scales_rgb_keeps_alpha():

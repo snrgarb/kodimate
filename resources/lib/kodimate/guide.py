@@ -268,7 +268,7 @@ def viewport_changed(prev_top_row, new_top_row, prev_viewport_start, new_viewpor
 
 
 def panel_rows(providers, groups, collapsed, all_label, favourites_label):
-    """Rows for the Groups panel: All groups, Favourites, then one
+    """Rows for the Groups list: All channels, Favourites, then one
     section per provider (a header row, followed by that provider's
     groups unless the header's provider_id is in `collapsed`). A
     provider with no groups still gets a header row; disabled providers
@@ -380,6 +380,22 @@ def channel_initials(name):
     return ''.join(word if word.isdigit() else word[0].upper() for word in words)[:4]
 
 
+def channel_panel_rows(channel_rows, playing_key):
+    """Rows for the Channel panel's channel rows (issue #88): one dict per
+    Channel column row, in the same order, with {'id','number','name',
+    'logo','playing','initials'}. `playing_key` is the (provider_id,
+    channel_key) pair of the playing channel, or None."""
+    return [
+        {
+            'id': row['id'], 'number': row['number'], 'name': row['name'],
+            'logo': row.get('logo_url') or '',
+            'playing': (row['provider_id'], row['channel_key']) == playing_key,
+            'initials': channel_initials(row['name']),
+        }
+        for row in channel_rows
+    ]
+
+
 def initial_cursor_index(rows, focus_channel_id):
     """Index of the row whose 'id' == focus_channel_id, else 0."""
     if focus_channel_id is not None:
@@ -411,12 +427,23 @@ def zone_transition(zone, action):
     return _ZONE_TRANSITIONS[(zone, action)]
 
 
-def back_target(zone):
-    """Back's next state: 'column' (from 'grid', un-highlighting the
-    cursor without closing) or 'close' (close the window)."""
+PANEL_CHANNELS = 'channels'
+PANEL_GROUPS = 'groups'
+PANEL_HEADER = 'header'
+
+
+def back_target(zone, panel_mode=PANEL_CHANNELS):
+    """Back's next state (issue #88): 'groups' (open the Groups list, from
+    the Channel column or the grid), 'channels' (from the Groups list back
+    to the Channel panel's channel rows) or 'close' (from the channel rows,
+    the panel header or the rail)."""
     if zone not in ZONES:
         raise ValueError("invalid zone: %r" % (zone,))
-    return 'column' if zone == 'grid' else 'close'
+    if zone in ('column', 'grid'):
+        return 'groups'
+    if zone == 'panel' and panel_mode == PANEL_GROUPS:
+        return 'channels'
+    return 'close'
 
 
 def is_hd_name(name):
@@ -519,24 +546,24 @@ STR_HINT_LONG_PRESS = 32136
 STR_HINT_OPEN = 32137
 STR_HINT_CHANNELS = 32138
 STR_HINT_SELECT = 32142
+STR_HINT_GUIDE = 32082
+STR_HINT_CLOSE = 32099
 
 
-def hint_slots(zone, get_string):
+def _back_slot(verb):
+    return {'icon': u'↩', 'key': u'Back', 'verb': verb, 'texture': u'hint_back.png'}
+
+
+def hint_slots(zone, get_string, panel_focus=PANEL_CHANNELS):
     """Remote-hint bar slots for the given focus zone: up to five dicts of
-    {'icon', 'key', 'verb'}, one per key this zone's Left/Right/OK/Info/
-    long-press actually does. For zone == 'panel', the two slots are OK
-    Select and → Channels."""
-    if zone == 'column':
+    {'icon', 'key', 'verb', 'texture'}, one per key this zone's OK/Back/
+    Left/Right/Info/long-press actually does. For zone == 'panel',
+    `panel_focus` ('channels', 'header' or 'groups') picks the hints for
+    the channel rows, the header button or the Groups list (issue #88)."""
+    if zone in ('column', 'grid'):
         return [
             {'icon': u'OK', 'key': u'', 'verb': get_string(STR_HINT_WATCH), 'texture': u'hint_ok.png'},
-            {'icon': u'←', 'key': u'', 'verb': get_string(STR_HINT_GROUPS), 'texture': u'hint_left.png'},
-            {'icon': u'→', 'key': u'', 'verb': get_string(STR_HINT_TIME), 'texture': u'hint_right.png'},
-            {'icon': u'i', 'key': u'Info', 'verb': get_string(STR_HINT_DETAILS), 'texture': u'hint_info.png'},
-            {'icon': u'★', 'key': get_string(STR_HINT_LONG_PRESS), 'verb': get_string(STR_HINT_FAVOURITE), 'texture': u'hint_star.png'},
-        ]
-    if zone == 'grid':
-        return [
-            {'icon': u'OK', 'key': u'', 'verb': get_string(STR_HINT_WATCH), 'texture': u'hint_ok.png'},
+            _back_slot(get_string(STR_HINT_GROUPS)),
             {'icon': u'↔', 'key': u'', 'verb': get_string(STR_HINT_TIME), 'texture': u'hint_lr.png'},
             {'icon': u'i', 'key': u'Info', 'verb': get_string(STR_HINT_DETAILS), 'texture': u'hint_info.png'},
             {'icon': u'★', 'key': get_string(STR_HINT_LONG_PRESS), 'verb': get_string(STR_HINT_FAVOURITE), 'texture': u'hint_star.png'},
@@ -544,20 +571,31 @@ def hint_slots(zone, get_string):
     if zone == 'rail':
         return [{'icon': u'OK', 'key': u'', 'verb': get_string(STR_HINT_OPEN), 'texture': u'hint_ok.png'}]
     if zone == 'panel':
+        if panel_focus == PANEL_GROUPS:
+            return [
+                {'icon': u'OK', 'key': u'', 'verb': get_string(STR_HINT_SELECT), 'texture': u'hint_ok.png'},
+                _back_slot(get_string(STR_HINT_CHANNELS)),
+            ]
+        if panel_focus == PANEL_HEADER:
+            return [
+                {'icon': u'OK', 'key': u'', 'verb': get_string(STR_HINT_GROUPS), 'texture': u'hint_ok.png'},
+                _back_slot(get_string(STR_HINT_CLOSE)),
+            ]
         return [
-            {'icon': u'OK', 'key': u'', 'verb': get_string(STR_HINT_SELECT), 'texture': u'hint_ok.png'},
-            {'icon': u'→', 'key': u'', 'verb': get_string(STR_HINT_CHANNELS), 'texture': u'hint_right.png'},
+            {'icon': u'OK', 'key': u'', 'verb': get_string(STR_HINT_WATCH), 'texture': u'hint_ok.png'},
+            {'icon': u'→', 'key': u'', 'verb': get_string(STR_HINT_GUIDE), 'texture': u'hint_right.png'},
+            _back_slot(get_string(STR_HINT_CLOSE)),
         ]
     return []
 
 
-def hint_text(zone, get_string):
+def hint_text(zone, get_string, panel_focus=PANEL_CHANNELS):
     """Remote-hint bar text for the given focus zone, built from
     hint_slots: each slot renders as "<key> <verb>", or "<icon> <verb>"
     when the slot has no key (an arrow-only hint), joined with ' · '."""
     fragments = [
         u'%s %s' % (slot['key'] or slot['icon'], slot['verb'])
-        for slot in hint_slots(zone, get_string)
+        for slot in hint_slots(zone, get_string, panel_focus)
     ]
     return u' · '.join(fragments)
 
