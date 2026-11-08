@@ -13,7 +13,7 @@ import xbmc
 import xbmcaddon
 import xbmcgui
 
-from .. import autoplay, catchup, channels, guide, ipc, l10n, log, osd, playback, providers
+from .. import autoplay, catchup, channels, guide, ipc, l10n, last_list, log, osd, playback, providers
 from .base import BaseWindow
 from .catchup_browser import CatchupBrowserWindow
 from .playback import PlaybackWindow
@@ -176,6 +176,14 @@ class GuideWindow(BaseWindow):
     favourites = False
     focus_channel_id = None
     provider_id = None
+    # Open on the last-opened list (kodimate.last_list) instead of the
+    # group_id/favourites/provider_id given here.
+    restore_last_list = False
+    # With restore_last_list: if focus_channel_id is not in that list, show
+    # the channel's own group instead (a "show this channel" request).
+    focus_must_show = False
+    # Open with the Groups list showing and focused (the main entry point).
+    start_in_groups = False
     scheduler = None
     request_router = None  # ipc.request_router unless a test injects one
 
@@ -221,6 +229,8 @@ class GuideWindow(BaseWindow):
         self._group_id = self.group_id
         self._favourites = self.favourites
         self._provider_id = self.provider_id
+        if self.restore_last_list:
+            self._set_filter_state(last_list.initial(self.conn))
         self._zone = 'column'
         self._collapsed = set()
         self._panel_rows = []
@@ -228,6 +238,12 @@ class GuideWindow(BaseWindow):
         self._rail_focus_id = RAIL_LIVETV_ID
 
         self._channel_rows = self._query_rows()
+        if self.restore_last_list and self.focus_must_show and self.focus_channel_id is not None \
+                and not any(row['id'] == self.focus_channel_id for row in self._channel_rows):
+            own = last_list.channel_group(self.conn, self.focus_channel_id)
+            if own is not None:
+                self._set_filter_state(own)
+                self._channel_rows = self._query_rows()
         self._top_row = 0
         self._viewport_start = guide.round_down_30_local(datetime.utcnow(), self._tz)
         self._cursor_time = self._viewport_start
@@ -256,6 +272,9 @@ class GuideWindow(BaseWindow):
         # control creation order for Python-created controls -- puts it
         # above every cell, including the cursor cell.
         self._create_now_line()
+        if self.start_in_groups:
+            self._zone = 'panel'
+            self._set_panel_mode(guide.PANEL_GROUPS)
         self._relayout()
         self._apply_zone()
         self._watcher = ipc.GenerationWatcher(self._on_generation_change)
@@ -379,12 +398,14 @@ class GuideWindow(BaseWindow):
         """Select the Channel with table id `channel_id` in the Channel
         column (and the panel's rows), focus in the column. With
         `any_filter`, a Channel the active filter hides switches the Guide
-        to All channels first. A Channel no list shows (Hidden) leaves the
+        to the Channel's own group first (not All channels, which can be tens
+        of thousands of rows). A Channel no list shows (Hidden) leaves the
         selection as it is."""
         index = self._row_index_of_id(channel_id)
         if index is None and any_filter and (
                 self._favourites or self._group_id is not None or self._provider_id is not None):
-            self._apply_filter({'provider_id': None, 'group_id': None, 'favourites': False})
+            own = last_list.channel_group(self.conn, channel_id)
+            self._apply_filter(own if own is not None else last_list.ALL)
             index = self._row_index_of_id(channel_id)
         with self._lock:
             if self._closed:
@@ -427,9 +448,9 @@ class GuideWindow(BaseWindow):
 
         fell_back = not self._filter_still_valid()
         if fell_back:
-            self._group_id = None
-            self._provider_id = None
-            self._favourites = False
+            # Not All channels: with a large Provider that is tens of
+            # thousands of rows. Favourites, else the first group.
+            self._set_filter_state(last_list.default(self.conn))
 
         self._channel_rows = self._query_rows()
         self._populate_channel_list()
@@ -605,14 +626,15 @@ class GuideWindow(BaseWindow):
 
     def _show_from_rail(self, rail_id, favourites):
         """Rail OK on Guide or Favourites: focus moves to the Channel
-        column; Favourites applies the Favourites filter, and Guide clears
-        it (any other filter is kept)."""
+        column; Favourites applies the Favourites filter, and Guide goes
+        from Favourites back to the last list that was not Favourites (else
+        the first group); any other filter is kept."""
         self._rail_focus_id = rail_id
         self._zone = 'column'
         if favourites == self._favourites:
             self._apply_zone()
             return
-        self._apply_filter({'provider_id': None, 'group_id': None, 'favourites': favourites})
+        self._apply_filter(last_list.FAVOURITES if favourites else last_list.browse(self.conn))
 
     def _open_settings(self):
         self._enter_modal()
@@ -807,6 +829,11 @@ class GuideWindow(BaseWindow):
 
     # -- setup -----------------------------------------------------------
 
+    def _set_filter_state(self, state):
+        self._group_id = state['group_id']
+        self._favourites = state['favourites']
+        self._provider_id = state['provider_id']
+
     def _query_rows(self):
         return channels.list_channels(
             self.conn, group_id=self._group_id, favourites=self._favourites,
@@ -940,9 +967,8 @@ class GuideWindow(BaseWindow):
         the Channel panel on its channel rows. Focus goes to `zone` when
         given ('column', 'panel', ...), else stays in the current zone."""
         with self._lock:
-            self._group_id = filter_state['group_id']
-            self._favourites = filter_state['favourites']
-            self._provider_id = filter_state['provider_id']
+            self._set_filter_state(filter_state)
+            last_list.save(self.conn, filter_state)
             self._channel_rows = self._query_rows()
             self._populate_channel_list()
             self._top_row = 0

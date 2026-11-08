@@ -97,6 +97,9 @@ def test_enabled_provider_autoplay_off_opens_guide_only(default_module, monkeypa
 
     assert providers_calls == []
     assert len(guide_calls) == 1
+    # Opens on the last-opened list with the Groups list showing, not All channels.
+    assert guide_calls[0]['restore_last_list'] is True
+    assert guide_calls[0]['start_in_groups'] is True
 
 
 # -- issue #77: one running Kodimate script, so one Playback Session ---------
@@ -375,6 +378,8 @@ def test_play_arg_opens_playback_for_that_channel_then_the_live_tv_view(
         @classmethod
         def open(cls, **kwargs):
             order.append(('guide', kwargs['focus_channel_id']))
+            # The last-opened list, or the channel's own group if it hides it.
+            assert kwargs['restore_last_list'] is True and kwargs['focus_must_show'] is True
 
     monkeypatch.setattr(default_module, 'PlaybackWindow', _Playback)
     monkeypatch.setattr(default_module, 'GuideWindow', _Guide)
