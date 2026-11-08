@@ -404,15 +404,17 @@ class ChannelListWindow(BaseWindow):
                 self.conn, [row['id'] for row in rows], guide.format_iso(self.now_fn())
             )
             for row in rows:
-                list_item = xbmcgui.ListItem(label=row['name'])
-                list_item.setLabel2(str(row['number']))
-                list_item.setProperty('number', str(row['number']))
-                list_item.setProperty('hidden', '1' if row['hidden'] else '0')
-                list_item.setProperty('favourite', '1' if row['favourite'] else '0')
-                list_item.setProperty('channel_key', row['channel_key'])
-                list_item.setProperty('provider_id', str(row['provider_id']))
-                list_item.setProperty('channel_id', str(row['id']))
-                list_item.setProperty('now_title', now_titles.get(row['id']) or '')
+                list_item = xbmcgui.ListItem(label=row['name'], label2=str(row['number']),
+                                             offscreen=True)
+                list_item.setProperties({
+                    'number': str(row['number']),
+                    'hidden': '1' if row['hidden'] else '0',
+                    'favourite': '1' if row['favourite'] else '0',
+                    'channel_key': row['channel_key'],
+                    'provider_id': str(row['provider_id']),
+                    'channel_id': str(row['id']),
+                    'now_title': now_titles.get(row['id']) or '',
+                })
                 if row['logo_url']:
                     list_item.setArt({'icon': row['logo_url']})
                 items.append(list_item)

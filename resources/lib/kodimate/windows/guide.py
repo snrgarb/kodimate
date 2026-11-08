@@ -71,6 +71,11 @@ _HINT_BAR_Y = _GRID_Y + _VISIBLE_ROWS * _ROW_HEIGHT + _HINT_BAR_GAP  # 935
 _STRIP_PROGRESS_FILL_ID = 531
 _STRIP_PROGRESS_WIDTH = 372  # matches the skin's row-3 progress track width
 
+# Rows loaded either side of the screen per programme query (see
+# GuideWindow._ensure_programmes): two screens, so a held Down key queries
+# about once every two screens, and a 40k-channel list loads like a short one.
+_PROGRAMME_BLOCK_PAD = 2 * _VISIBLE_ROWS
+
 _HEADER_SLOTS = 6  # 3 hours in 30-minute slots
 _SLOT_MINUTES = 30
 # Each slot has a grey label and a white "now slot" twin (skin XML); both
@@ -862,11 +867,15 @@ class GuideWindow(BaseWindow):
         control.reset()
         items = []
         for row in rows:
-            item = xbmcgui.ListItem(label=row['name'])
-            item.setProperty('number', str(row['number']))
-            item.setProperty('logo', row['logo'])
-            item.setProperty('initials', row['initials'])
-            item.setProperty('playing', '1' if row['playing'] else '0')
+            # offscreen + one setProperties call: about half the cost per
+            # item, which matters with tens of thousands of channels.
+            item = xbmcgui.ListItem(label=row['name'], offscreen=True)
+            item.setProperties({
+                'number': str(row['number']),
+                'logo': row['logo'],
+                'initials': row['initials'],
+                'playing': '1' if row['playing'] else '0',
+            })
             items.append(item)
         control.addItems(items)
         if items:
@@ -955,16 +964,16 @@ class GuideWindow(BaseWindow):
         playing_key = autoplay.last_channel_key_pair(self.conn)
         items = []
         for index, row in enumerate(self._channel_rows):
-            item = xbmcgui.ListItem(label=row['name'])
-            item.setProperty('number', str(row['number']))
-            item.setProperty('logo', row.get('logo_url') or '')
-            item.setProperty('initials', guide.channel_initials(row['name']))
+            item = xbmcgui.ListItem(label=row['name'], offscreen=True)
             window_days = self._window_days_for_channel(index)
-            item.setProperty('catchup', '1' if window_days else '0')
-            item.setProperty(
-                'playing', '1' if (row['provider_id'], row['channel_key']) == playing_key else '0'
-            )
-            item.setProperty('favourite', '1' if row['favourite'] else '0')
+            item.setProperties({
+                'number': str(row['number']),
+                'logo': row.get('logo_url') or '',
+                'initials': guide.channel_initials(row['name']),
+                'catchup': '1' if window_days else '0',
+                'playing': '1' if (row['provider_id'], row['channel_key']) == playing_key else '0',
+                'favourite': '1' if row['favourite'] else '0',
+            })
             items.append(item)
         control.addItems(items)
         if items:
@@ -1114,7 +1123,7 @@ class GuideWindow(BaseWindow):
                 at_time = now
             else:
                 at_time = self._cursor_time
-            programmes = self._programmes_by_channel.get(row['id'], [])
+            programmes = self._channel_programmes(selected)
             window_days = self._window_days_for_channel(selected)
             hd = guide.is_hd_name(row['name'])
         else:
@@ -1163,16 +1172,39 @@ class GuideWindow(BaseWindow):
     # -- data --------------------------------------------------------------
 
     def _load_programmes(self):
+        """Drop cached programmes and (re)load them for the rows around the
+        screen. Only a block of rows is loaded at a time (_ensure_programmes),
+        so opening or re-filtering the Guide costs the same for 50 or 50,000
+        channels; rows further away load when the column scrolls to them."""
         # Load a wider window than the visible viewport (one extra
         # viewport-width either side) so Left/Right can find the adjacent
         # programme that triggers a viewport jump even when it starts
         # before, or ends after, what's currently on screen.
         buffer = timedelta(hours=guide.VISIBLE_HOURS)
-        channel_ids = [row['id'] for row in self._channel_rows]
-        window_start = guide.format_iso(self._viewport_start - buffer)
-        window_end = guide.format_iso(guide.viewport_end(self._viewport_start) + buffer)
-        raw = channels.list_programmes(self.conn, channel_ids, window_start, window_end)
+        self._programme_window = (
+            guide.format_iso(self._viewport_start - buffer),
+            guide.format_iso(guide.viewport_end(self._viewport_start) + buffer),
+            guide.format_iso(guide.viewport_end(self._viewport_start)),
+        )
         self._programmes_by_channel = {}
+        self._next_by_channel = {}
+        self._ensure_programmes(self._top_row)
+
+    def _ensure_programmes(self, channel_index):
+        """Load programmes for the block of rows around `channel_index`
+        (and the rows on screen) whose channels are not cached yet."""
+        if not hasattr(self, '_programme_window'):
+            return
+        first = max(0, min(channel_index, self._top_row) - _PROGRAMME_BLOCK_PAD)
+        last = max(channel_index, self._top_row + _VISIBLE_ROWS) + _PROGRAMME_BLOCK_PAD
+        channel_ids = [
+            row['id'] for row in self._channel_rows[first:last]
+            if row['id'] not in self._programmes_by_channel
+        ]
+        if not channel_ids:
+            return
+        window_start, window_end, viewport_end = self._programme_window
+        raw = channels.list_programmes(self.conn, channel_ids, window_start, window_end)
         for channel_id, rows in raw.items():
             self._programmes_by_channel[channel_id] = [
                 {
@@ -1186,22 +1218,28 @@ class GuideWindow(BaseWindow):
                 for row in rows
             ]
 
-        next_starts = channels.next_programme_starts(
-            self.conn, channel_ids, guide.format_iso(guide.viewport_end(self._viewport_start)),
-        )
-        self._next_by_channel = {
-            channel_id: (
+        next_starts = channels.next_programme_starts(self.conn, channel_ids, viewport_end)
+        for channel_id, entry in next_starts.items():
+            self._next_by_channel[channel_id] = (
                 {'start': guide.parse_iso(entry['start']), 'title': entry['title']}
                 if entry is not None else None
             )
-            for channel_id, entry in next_starts.items()
-        }
 
     def _channel_programmes(self, channel_index):
         row = self._channel_row_at(channel_index)
         if row is None:
             return []
+        if row['id'] not in self._programmes_by_channel:
+            self._ensure_programmes(channel_index)
         return self._programmes_by_channel.get(row['id'], [])
+
+    def _next_programme(self, channel_index):
+        row = self._channel_row_at(channel_index)
+        if row is None:
+            return None
+        if row['id'] not in self._next_by_channel:
+            self._ensure_programmes(channel_index)
+        return self._next_by_channel.get(row['id'])
 
     # -- layout ------------------------------------------------------------
 
@@ -1244,9 +1282,8 @@ class GuideWindow(BaseWindow):
                     layout_cells = guide.cell_layout(
                         programmes, self._viewport_start, _GRID_WIDTH, self._no_info_title, now=now,
                     )
-                    channel_id = channel_row['id']
                     if len(layout_cells) == 1 and layout_cells[0]['filler']:
-                        next_programme = self._next_by_channel.get(channel_id)
+                        next_programme = self._next_programme(channel_index)
                         if next_programme is not None:
                             hint = guide.next_programme_hint(
                                 [next_programme], guide.viewport_end(self._viewport_start), now,

@@ -9,6 +9,7 @@ one short `BEGIN IMMEDIATE` transaction. `match_channels` resolves each
 Channel's `epg_channel_id` against the `epg_channel` rows recorded for its
 Provider's EPG Source.
 """
+import functools
 import gzip
 import io
 import lzma
@@ -139,21 +140,33 @@ def parse_xmltv_time(value):
     no-offset variant) into an ISO UTC string, or None if unparsable."""
     if not value:
         return None
+    return _parse_xmltv_time_cached(value)
+
+
+# A large EPG has over a million timestamps and most repeat (one programme's
+# stop is the next one's start); strptime alone took ~15 s of a 40k-channel
+# Refresh. Integer slicing plus this cache make it a small fraction of that.
+@functools.lru_cache(maxsize=65536)
+def _parse_xmltv_time_cached(value):
     m = _XMLTV_TIME_RE.match(value.strip())
     if not m:
         return None
     digits, offset = m.group(1), m.group(2)
-    if len(digits) == 12:
-        digits += '00'
     try:
-        dt = datetime.strptime(digits, '%Y%m%d%H%M%S')
+        dt = datetime(
+            int(digits[0:4]), int(digits[4:6]), int(digits[6:8]),
+            int(digits[8:10]), int(digits[10:12]),
+            int(digits[12:14]) if len(digits) == 14 else 0,
+        )
     except ValueError:
         return None
     if offset:
         sign = 1 if offset[0] == '+' else -1
-        delta = timedelta(hours=int(offset[1:3]), minutes=int(offset[3:5]))
-        dt = dt - sign * delta
-    return ingest._to_iso(dt)
+        minutes = int(offset[1:3]) * 60 + int(offset[3:5])
+        if minutes:
+            dt = dt - sign * timedelta(minutes=minutes)
+    return '%04d-%02d-%02dT%02d:%02d:%02dZ' % (
+        dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second)
 
 
 def _first_text(elem, tag):
