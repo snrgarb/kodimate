@@ -2579,11 +2579,12 @@ def test_generation_change_falls_back_to_all_when_group_vanishes(tmp_path):
         conn.close()
 
 
-def test_generation_change_falls_back_and_reselects_all_row_in_panel(tmp_path):
+def test_generation_change_falls_back_to_first_group_and_reselects_it_in_panel(tmp_path):
     # Review fix 2: the panel re-render after a fallback must not clamp
-    # against the stale (pre-rebuild) row count, and must select the All
-    # groups row -- not whatever position happened to be selected in the
-    # old (now-gone) 'Sports' section.
+    # against the stale (pre-rebuild) row count, and must select the
+    # fallback's row -- not whatever position happened to be selected in the
+    # old (now-gone) 'Sports' section. The fallback is the first group, not
+    # All channels (tens of thousands of rows with a large Provider).
     conn = _conn(tmp_path)
     try:
         pid = _provider(conn, name="P1")
@@ -2614,13 +2615,13 @@ def test_generation_change_falls_back_and_reselects_all_row_in_panel(tmp_path):
         _bump_generation(2)
         _notify_refreshed(window)
 
-        assert window.getProperty('guide_filter') == 'String 32038'
+        assert window.getProperty('guide_filter') == 'News'
         labels = [item.getLabel() for item in panel._items]
         assert 'Sports' not in labels
-        assert panel.getSelectedPosition() == 0
-        assert panel.getListItem(0).getProperty('active') == '1'
+        assert labels[panel.getSelectedPosition()] == 'News'
+        assert panel.getListItem(panel.getSelectedPosition()).getProperty('active') == '1'
         channel_labels = [item.getLabel() for item in window.getControl(CHANNEL_LIST_ID)._items]
-        assert channel_labels == ['Beta', 'Gamma']
+        assert channel_labels == ['Gamma']
     finally:
         conn.close()
 
@@ -4969,5 +4970,203 @@ def test_a_closed_guide_no_longer_takes_requests(tmp_path):
         assert ipc.request_router.watcher is not None
         window.close()
         assert ipc.request_router.watcher is None
+    finally:
+        conn.close()
+
+
+def _many_channels_with_programmes(conn, count, viewport_start):
+    pid = _provider(conn)
+    eid = _epg_source(conn, pid)
+    for i in range(count):
+        _channel(conn, pid, "c%d" % i, "Chan %d" % i, i, epg_channel_id="x%d" % i)
+        _programme(conn, eid, "x%d" % i, guide.format_iso(viewport_start),
+                   guide.format_iso(viewport_start + timedelta(hours=1)), "Show %d" % i)
+    return pid, eid
+
+
+def _record_programme_queries(monkeypatch):
+    queried = []
+    real = channels.list_programmes
+
+    def spy(conn, channel_ids, window_start, window_end):
+        queried.append(list(channel_ids))
+        return real(conn, channel_ids, window_start, window_end)
+
+    monkeypatch.setattr(channels, 'list_programmes', spy)
+    return queried
+
+
+def test_opening_a_large_guide_loads_programmes_for_a_block_of_rows_only(tmp_path, monkeypatch):
+    # A 40k-channel Provider made the Guide parse every channel's programmes
+    # on open (3 s on a fast PC). Only the rows around the screen load.
+    conn = _conn(tmp_path)
+    try:
+        viewport_start = guide.round_down_30_local(datetime.utcnow(), None)
+        _many_channels_with_programmes(conn, 300, viewport_start)
+        queried = _record_programme_queries(monkeypatch)
+        window = _window(conn)
+        loaded = sum(len(ids) for ids in queried)
+        assert 0 < loaded <= win_guide._VISIBLE_ROWS + 2 * win_guide._PROGRAMME_BLOCK_PAD
+        assert window._row_cells[0][0]['title'] == 'Show 0'
+    finally:
+        conn.close()
+
+
+def test_scrolling_past_the_loaded_block_loads_the_new_rows(tmp_path, monkeypatch):
+    conn = _conn(tmp_path)
+    try:
+        viewport_start = guide.round_down_30_local(datetime.utcnow(), None)
+        _many_channels_with_programmes(conn, 300, viewport_start)
+        window = _window(conn)
+        queried = _record_programme_queries(monkeypatch)
+        list_control = window.getControl(CHANNEL_LIST_ID)
+        for _ in range(win_guide._VISIBLE_ROWS + 2 * win_guide._PROGRAMME_BLOCK_PAD + 5):
+            list_control.selectItem(list_control.getSelectedPosition() + 1)
+            window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_DOWN))
+        selected = list_control.getSelectedPosition()
+        focused_row = selected - window._top_row
+        assert window._row_cells[focused_row][0]['title'] == 'Show %d' % selected
+        # Loaded in blocks, not once per row.
+        assert 0 < len(queried) <= 3
+    finally:
+        conn.close()
+
+
+def test_page_jump_far_down_shows_that_rows_programmes_and_next_hint(tmp_path, monkeypatch):
+    monkeypatch.setattr(win_guide, 'datetime', _FakeDatetime)
+    _FakeDatetime._now = datetime(2026, 1, 5, 12, 0)
+    original = xbmcaddon.Addon.getLocalizedString
+    monkeypatch.setattr(xbmcaddon.Addon, 'getLocalizedString',
+                        lambda self, i: 'Next: %s' if i == 32140 else original(self, i))
+    conn = _conn(tmp_path)
+    try:
+        viewport_start = guide.round_down_30_local(_FakeDatetime._now, None)
+        pid, eid = _many_channels_with_programmes(conn, 300, viewport_start)
+        # Row 299 has nothing in the viewport, only a later programme.
+        conn.execute("DELETE FROM programme WHERE xmltv_channel_id = 'x299'")
+        _programme(conn, eid, "x299", guide.format_iso(viewport_start + timedelta(hours=5)),
+                   guide.format_iso(viewport_start + timedelta(hours=6)), "Later Show")
+        window = _window(conn)
+        list_control = window.getControl(CHANNEL_LIST_ID)
+        list_control.selectItem(250)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_DOWN))
+        assert window._row_cells[250 - window._top_row][0]['title'] == 'Show 250'
+        list_control.selectItem(299)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_DOWN))
+        cell = window._row_cells[299 - window._top_row][0]
+        assert cell['filler'] is True
+        assert 'Later Show' in cell['secondary']
+    finally:
+        conn.close()
+
+
+def _grouped(conn):
+    """Provider with groups News (Alpha) and Sport (Beta, Gamma)."""
+    pid = _provider(conn)
+    news = conn.execute("INSERT INTO channel_group (provider_id, name, sort_order) "
+                        "VALUES (?, 'News', 0)", (pid,)).lastrowid
+    sport = conn.execute("INSERT INTO channel_group (provider_id, name, sort_order) "
+                         "VALUES (?, 'Sport', 1)", (pid,)).lastrowid
+    ids = {}
+    for key, name, pos, gid in (("a", "Alpha", 0, news), ("b", "Beta", 1, sport), ("c", "Gamma", 2, sport)):
+        ids[name] = _channel(conn, pid, key, name, pos)
+        conn.execute("UPDATE channel SET group_id = ? WHERE id = ?", (gid, ids[name]))
+    return pid, news, sport, ids
+
+
+def _main_guide(conn, **kwargs):
+    window = GuideWindow('script-kodimate-guide.xml', '/addon', 'Main', '1080i', conn=conn,
+                         restore_last_list=True, start_in_groups=True, **kwargs)
+    window.onInit()
+    return window
+
+
+def _column_labels(window):
+    return [item.getLabel() for item in window.getControl(CHANNEL_LIST_ID)._items]
+
+
+def test_main_guide_opens_on_first_group_with_groups_list_focused_not_all_channels(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        _grouped(conn)
+        window = _main_guide(conn)
+        assert window.getProperty('guide_filter') == 'News'
+        assert _column_labels(window) == ['Alpha']
+        assert window._zone == 'panel'
+        assert window._panel_mode == guide.PANEL_GROUPS
+        assert window.getFocusId() == win_guide.PANEL_LIST_ID
+        panel = window.getControl(win_guide.PANEL_LIST_ID)
+        assert panel.getListItem(panel.getSelectedPosition()).getLabel() == 'News'
+    finally:
+        conn.close()
+
+
+def test_main_guide_reopens_on_the_last_picked_group(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid, news, sport, _ = _grouped(conn)
+        first = _main_guide(conn)
+        first._apply_filter({'provider_id': pid, 'group_id': sport, 'favourites': False})
+        first.close()
+
+        window = _main_guide(conn)
+        assert window.getProperty('guide_filter') == 'Sport'
+        assert _column_labels(window) == ['Beta', 'Gamma']
+        panel = window.getControl(win_guide.PANEL_LIST_ID)
+        assert panel.getListItem(panel.getSelectedPosition()).getLabel() == 'Sport'
+    finally:
+        conn.close()
+
+
+def test_main_guide_keeps_the_last_list_and_focuses_last_channel_in_it(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid, news, sport, ids = _grouped(conn)
+        first = _main_guide(conn)
+        first._apply_filter({'provider_id': pid, 'group_id': sport, 'favourites': False})
+        first.close()
+        window = _main_guide(conn, focus_channel_id=ids['Gamma'])
+        assert window.getControl(CHANNEL_LIST_ID).getSelectedPosition() == 1
+    finally:
+        conn.close()
+
+
+def test_show_channel_request_switches_to_its_group_when_last_list_hides_it(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid, news, sport, ids = _grouped(conn)
+        window = GuideWindow('script-kodimate-guide.xml', '/addon', 'Main', '1080i', conn=conn,
+                             restore_last_list=True, focus_must_show=True,
+                             focus_channel_id=ids['Gamma'])
+        window.onInit()
+        assert window.getProperty('guide_filter') == 'Sport'
+        assert _column_labels(window)[window.getControl(CHANNEL_LIST_ID).getSelectedPosition()] == 'Gamma'
+        assert window._zone == 'column'
+    finally:
+        conn.close()
+
+
+def test_rail_guide_from_favourites_returns_to_last_group_not_all_channels(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid, news, sport, ids = _grouped(conn)
+        window = _main_guide(conn)
+        window._apply_filter({'provider_id': pid, 'group_id': sport, 'favourites': False})
+        window._show_from_rail(win_guide.RAIL_FAVOURITES_ID, True)
+        assert window._favourites is True
+        window._show_from_rail(win_guide.RAIL_LIVETV_ID, False)
+        assert window.getProperty('guide_filter') == 'Sport'
+    finally:
+        conn.close()
+
+
+def test_focusing_a_channel_the_filter_hides_switches_to_its_group(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid, news, sport, ids = _grouped(conn)
+        window = _main_guide(conn)
+        window._focus_channel(ids['Beta'], any_filter=True)
+        assert window.getProperty('guide_filter') == 'Sport'
+        assert _column_labels(window)[window.getControl(CHANNEL_LIST_ID).getSelectedPosition()] == 'Beta'
     finally:
         conn.close()

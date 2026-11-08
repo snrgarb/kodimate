@@ -1,3 +1,5 @@
+import sqlite3
+
 from kodimate import channels, db
 
 
@@ -623,5 +625,37 @@ def test_available_channel_key_includes_hidden_but_not_stale_disabled_or_deleted
         assert channels.available_channel_key(conn, str(hidden)) == (pid, "h")
         for channel_id in (stale, off, gone, 9999, None, "x"):
             assert channels.available_channel_key(conn, channel_id) is None
+    finally:
+        conn.close()
+
+
+def test_programme_queries_split_long_id_lists_under_sqlite_variable_limit(tmp_path, monkeypatch):
+    # Old SQLite builds allow 999 bound variables; a 40k-channel Provider
+    # passes every channel id. Each statement must stay under the limit and
+    # the results must still cover every id.
+    conn = db.open_db(str(tmp_path / 'k.db'))
+    try:
+        conn.execute("INSERT INTO provider (id, kind, name, enabled, sort_order, m3u_url) "
+                     "VALUES (1, 'm3u', 'P', 1, 0, 'http://x')")
+        conn.execute("INSERT INTO epg_source (id, provider_id, url) VALUES (1, 1, 'http://e')")
+        count = 2000
+        for i in range(count):
+            conn.execute(
+                "INSERT INTO channel (id, provider_id, channel_key, name, normalised_name, "
+                "stream_url, position, epg_channel_id) VALUES (?, 1, ?, ?, ?, 'http://s', ?, ?)",
+                (i + 1, 'k%d' % i, 'C%d' % i, 'c%d' % i, i, 'x%d' % i))
+            conn.execute(
+                "INSERT INTO programme (epg_source_id, xmltv_channel_id, start, end, title) "
+                "VALUES (1, ?, '2026-01-01T10:00:00Z', '2026-01-01T11:00:00Z', ?)",
+                ('x%d' % i, 'T%d' % i))
+        ids = list(range(1, count + 1))
+        conn.setlimit(sqlite3.SQLITE_LIMIT_VARIABLE_NUMBER, 999)
+
+        programmes = channels.list_programmes(
+            conn, ids, '2026-01-01T09:00:00Z', '2026-01-01T12:00:00Z')
+        upcoming = channels.next_programme_starts(conn, ids, '2026-01-01T00:00:00Z')
+
+        assert all(programmes[i] and programmes[i][0]['title'] == 'T%d' % (i - 1) for i in ids)
+        assert all(upcoming[i]['title'] == 'T%d' % (i - 1) for i in ids)
     finally:
         conn.close()

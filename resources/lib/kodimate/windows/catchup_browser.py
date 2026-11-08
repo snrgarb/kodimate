@@ -316,9 +316,8 @@ class CatchupBrowserWindow(BaseWindow):
         items = []
         if self._channel_rows:
             for row in self._channel_rows:
-                item = xbmcgui.ListItem(label=row['name'])
-                item.setProperty('number', str(row['number']))
-                item.setProperty('catchup', '1')
+                item = xbmcgui.ListItem(label=row['name'], offscreen=True)
+                item.setProperties({'number': str(row['number']), 'catchup': '1'})
                 if row['logo_url']:
                     item.setArt({'icon': row['logo_url']})
                 items.append(item)

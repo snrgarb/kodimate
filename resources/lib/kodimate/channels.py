@@ -181,6 +181,18 @@ def reset(conn, provider_id, channel_key):
     return db.execute_with_retry(conn, _do)
 
 
+# Ids per "IN (...)" query. SQLite builds older than 3.32 (still bundled with
+# some Kodi platforms) allow only 999 bound variables per statement, and newer
+# ones 32766, while one Provider can have 40,000 channels.
+_IN_CHUNK = 900
+
+
+def _id_chunks(ids):
+    ids = list(ids)
+    for start in range(0, len(ids), _IN_CHUNK):
+        yield ids[start:start + _IN_CHUNK]
+
+
 def list_programmes(conn, channel_ids, window_start, window_end):
     """Programme rows overlapping [window_start, window_end) (ISO UTC
     strings) per channel id, for channels with a matched EPG channel.
@@ -191,18 +203,20 @@ def list_programmes(conn, channel_ids, window_start, window_end):
     if not channel_ids:
         return result
 
-    placeholders = ','.join('?' for _ in channel_ids)
-    rows = conn.execute(
-        "SELECT c.id, pr.start, pr.end, pr.title, pr.description, pr.catchup_id, pr.icon_url "
-        "FROM channel c "
-        "JOIN epg_source e ON e.provider_id = c.provider_id "
-        "JOIN programme pr ON pr.epg_source_id = e.id "
-        "AND pr.xmltv_channel_id = c.epg_channel_id "
-        "WHERE c.id IN (" + placeholders + ") AND c.epg_channel_id IS NOT NULL "
-        "AND pr.start < ? AND pr.end > ? "
-        "ORDER BY c.id, pr.start",
-        list(channel_ids) + [window_end, window_start],
-    ).fetchall()
+    rows = []
+    for chunk in _id_chunks(channel_ids):
+        placeholders = ','.join('?' for _ in chunk)
+        rows.extend(conn.execute(
+            "SELECT c.id, pr.start, pr.end, pr.title, pr.description, pr.catchup_id, pr.icon_url "
+            "FROM channel c "
+            "JOIN epg_source e ON e.provider_id = c.provider_id "
+            "JOIN programme pr ON pr.epg_source_id = e.id "
+            "AND pr.xmltv_channel_id = c.epg_channel_id "
+            "WHERE c.id IN (" + placeholders + ") AND c.epg_channel_id IS NOT NULL "
+            "AND pr.start < ? AND pr.end > ? "
+            "ORDER BY c.id, pr.start",
+            chunk + [window_end, window_start],
+        ).fetchall())
     for row in rows:
         result[row[0]].append({
             'start': row[1], 'end': row[2], 'title': row[3], 'description': row[4] or '',
@@ -219,18 +233,20 @@ def next_programme_starts(conn, channel_ids, after_iso):
     if not channel_ids:
         return result
 
-    placeholders = ','.join('?' for _ in channel_ids)
-    rows = conn.execute(
-        "SELECT c.id, MIN(pr.start), pr.title "
-        "FROM channel c "
-        "JOIN epg_source e ON e.provider_id = c.provider_id "
-        "JOIN programme pr ON pr.epg_source_id = e.id "
-        "AND pr.xmltv_channel_id = c.epg_channel_id "
-        "WHERE c.id IN (" + placeholders + ") AND c.epg_channel_id IS NOT NULL "
-        "AND pr.start >= ? "
-        "GROUP BY c.id",
-        list(channel_ids) + [after_iso],
-    ).fetchall()
+    rows = []
+    for chunk in _id_chunks(channel_ids):
+        placeholders = ','.join('?' for _ in chunk)
+        rows.extend(conn.execute(
+            "SELECT c.id, MIN(pr.start), pr.title "
+            "FROM channel c "
+            "JOIN epg_source e ON e.provider_id = c.provider_id "
+            "JOIN programme pr ON pr.epg_source_id = e.id "
+            "AND pr.xmltv_channel_id = c.epg_channel_id "
+            "WHERE c.id IN (" + placeholders + ") AND c.epg_channel_id IS NOT NULL "
+            "AND pr.start >= ? "
+            "GROUP BY c.id",
+            chunk + [after_iso],
+        ).fetchall())
     for row in rows:
         result[row[0]] = {'start': row[1], 'title': row[2]}
     return result

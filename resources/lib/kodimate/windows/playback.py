@@ -1548,11 +1548,13 @@ class PlaybackWindow(BaseWindow):
         current_channel_key = self.snapshot.get('channel_key') if self.snapshot else None
         current_number = self.snapshot.get('number') if self.snapshot else None
         for index, row in enumerate(rows):
-            list_item = xbmcgui.ListItem(label=row['name'])
-            list_item.setLabel2(str(row['number']))
-            list_item.setProperty('channel_key', row['channel_key'])
-            list_item.setProperty('provider_id', str(row['provider_id']))
-            list_item.setProperty('now_title', now_titles.get(row['id']) or '')
+            list_item = xbmcgui.ListItem(label=row['name'], label2=str(row['number']),
+                                         offscreen=True)
+            list_item.setProperties({
+                'channel_key': row['channel_key'],
+                'provider_id': str(row['provider_id']),
+                'now_title': now_titles.get(row['id']) or '',
+            })
             if row['logo_url']:
                 list_item.setArt({'icon': row['logo_url']})
             items.append(list_item)

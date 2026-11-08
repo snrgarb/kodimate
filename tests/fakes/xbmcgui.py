@@ -100,6 +100,10 @@ class ListItem(object):
     def setProperty(self, key, value):
         self._properties[key] = value
 
+    def setProperties(self, values):
+        for key, value in values.items():
+            self._properties[key] = value
+
     def getProperty(self, key):
         return self._properties.get(key, '')
 

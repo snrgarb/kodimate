@@ -508,3 +508,15 @@ def test_match_channels_provider_without_epg_source_all_null_no_error(tmp_path):
     assert conn.execute(
         "SELECT epg_channel_id FROM channel WHERE channel_key = 'k1'"
     ).fetchone() == (None,)
+
+
+def test_parse_xmltv_time_invalid_calendar_date_returns_none():
+    assert epg.parse_xmltv_time('20240231120000 +0000') is None
+
+
+def test_parse_xmltv_time_negative_offset_crosses_midnight():
+    assert epg.parse_xmltv_time('20241231200000 -0500') == '2025-01-01T01:00:00Z'
+
+
+def test_parse_xmltv_time_offset_crosses_leap_day():
+    assert epg.parse_xmltv_time('20240301003000 +1100') == '2024-02-29T13:30:00Z'
