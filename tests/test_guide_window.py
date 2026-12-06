@@ -1,4 +1,5 @@
 import os
+import re
 import struct
 import zlib
 import xml.etree.ElementTree as ET
@@ -6,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from kodimate import autoplay, channels, db, guide, ipc
+from kodimate import autoplay, catchup, channels, db, guide, ipc, providers, urls
 from kodimate.windows import guide as win_guide
 from kodimate.windows.guide import GuideWindow, CHANNEL_LIST_ID
 import xbmc
@@ -1002,6 +1003,59 @@ def test_unplayable_past_cell_has_no_glyph_and_is_greyed(tmp_path):
 
         past_label = window._pool[0][0][1]
         assert past_label.getLabel() == '[COLOR FF808080]Past Show[/COLOR]'
+    finally:
+        conn.close()
+
+
+# -- catchup_supported laziness (issue #103, GO-01) ------------------------
+
+# Every catchup_mode urls.py knows, plus one it does not, with and without a
+# catchup_source, XC-shaped and plain URLs, with and without catchup_days:
+# the shapes test_urls.py covers.
+_CATCHUP_MODES = (
+    'default', 'append', 'shift', 'timeshift', 'flussonic', 'flussonic-hls',
+    'flussonic-ts', 'fs', 'xc', 'vod', 'bogus',
+)
+
+
+def _catchup_variety(conn):
+    """One M3U Channel per mode x catchup_source x URL shape x catchup_days
+    combination. Returns {channel_key: the urls.m3u_catchup_supported()
+    input for it}."""
+    pid = _provider(conn)
+    fixtures = {}
+    for mode in _CATCHUP_MODES:
+        for source in (None, 'http://host/vod?from={utc}'):
+            for stream_url in ('http://host/live.m3u8', 'https://xc.example/live/user/pass/7.ts'):
+                for days in (None, 0, 7):
+                    key = 'c%d' % (len(fixtures) + 1)
+                    conn.execute(
+                        "INSERT INTO channel (provider_id, channel_key, name, normalised_name, "
+                        "stream_url, position, catchup_days, catchup_mode, catchup_source) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (pid, key, key, key, stream_url, len(fixtures), days, mode, source),
+                    )
+                    fixtures[key] = {
+                        'stream_url': stream_url, 'catchup_mode': mode,
+                        'catchup_source': source, 'catchup_days': days,
+                    }
+    return fixtures
+
+
+def test_window_days_unchanged_for_every_m3u_shape(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        fixtures = _catchup_variety(conn)
+        window = _window(conn)
+        column_items = window.getControl(CHANNEL_LIST_ID)._items
+        for index, row in enumerate(window._channel_rows):
+            fixture = fixtures[row['channel_key']]
+            expected = catchup.effective_window_days(
+                fixture['catchup_days'], None,
+                url_supported=urls.m3u_catchup_supported(fixture),
+            )
+            assert window._window_days_for_channel(index) == expected
+            assert column_items[index].getProperty('catchup') == ('1' if expected else '0')
     finally:
         conn.close()
 
@@ -5170,3 +5224,177 @@ def test_focusing_a_channel_the_filter_hides_switches_to_its_group(tmp_path):
         assert _column_labels(window)[window.getControl(CHANNEL_LIST_ID).getSelectedPosition()] == 'Beta'
     finally:
         conn.close()
+
+
+# -- lazy Channel panel (issue #103, GO-01) --------------------------------
+
+def _assert_panel_matches_column(window):
+    """The Channel panel's rows are the Channel column's: same labels in the
+    same order, same number/logo/initials, same selected index."""
+    column = window.getControl(CHANNEL_LIST_ID)
+    panel = window.getControl(win_guide.PANEL_CHANNELS_ID)
+    assert len(panel._items) == len(window._channel_rows)
+    assert [item.getLabel() for item in panel._items] == \
+        [item.getLabel() for item in column._items]
+    for item, row in zip(panel._items, window._channel_rows):
+        assert item.getProperty('number') == str(row['number'])
+        assert item.getProperty('logo') == (row.get('logo_url') or '')
+        assert item.getProperty('initials') == guide.channel_initials(row['name'])
+    assert panel.getSelectedPosition() == column.getSelectedPosition()
+
+
+def test_open_in_groups_builds_no_channel_panel_rows_until_shown(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        _grouped(conn)
+        window = _main_guide(conn)
+
+        assert window.getProperty('panel_mode') == 'groups'
+        assert _column_labels(window) == ['Alpha']
+        assert window.getControl(win_guide.PANEL_CHANNELS_ID).size() == 0
+
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))  # groups -> channel rows
+
+        assert window.getProperty('panel_mode') == 'channels'
+        assert _panel_labels(window, win_guide.PANEL_CHANNELS_ID) == ['Alpha']
+    finally:
+        conn.close()
+
+
+def test_channel_panel_rows_built_on_first_show_match_the_column(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid, news, sport, ids = _grouped(conn)
+        autoplay.remember_last_channel(conn, pid, "c")  # Gamma is playing
+        window = GuideWindow('script-kodimate-guide.xml', '/addon', 'Main', '1080i', conn=conn,
+                             restore_last_list=True, start_in_groups=True,
+                             focus_must_show=True, focus_channel_id=ids['Gamma'])
+        window.onInit()
+
+        assert window.getControl(CHANNEL_LIST_ID).getSelectedPosition() == 1  # Gamma, in Sport
+        assert window.getControl(win_guide.PANEL_CHANNELS_ID).size() == 0
+
+        groups = window.getControl(win_guide.PANEL_LIST_ID)
+        groups.selectItem(2)  # the P1 header
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_RIGHT))  # provider -> channel rows
+
+        assert window.getProperty('panel_mode') == 'channels'
+        _assert_panel_matches_column(window)
+        assert window.getControl(win_guide.PANEL_CHANNELS_ID).getSelectedPosition() == 1
+    finally:
+        conn.close()
+
+
+def test_picking_a_group_row_builds_panel_rows_that_match_the_column(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid, news, sport, ids = _grouped(conn)
+        conn.execute(
+            "UPDATE channel SET logo_url = 'http://l/beta.png' WHERE id = ?", (ids['Beta'],))
+        autoplay.remember_last_channel(conn, pid, "c")  # Gamma is playing
+        window = _main_guide(conn)
+
+        groups = window.getControl(win_guide.PANEL_LIST_ID)
+        groups.selectItem(4)  # 'Sport'
+        window.onClick(win_guide.PANEL_LIST_ID)
+
+        assert window.getProperty('panel_mode') == 'channels'
+        _assert_panel_matches_column(window)
+        items = window.getControl(win_guide.PANEL_CHANNELS_ID)._items
+        assert [item.getProperty('playing') for item in items] == ['0', '1']
+        assert items[0].getProperty('logo') == 'http://l/beta.png'
+    finally:
+        conn.close()
+
+
+def test_channel_panel_is_rebuilt_after_a_refresh_while_the_groups_list_shows(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid, news, sport, ids = _grouped(conn)
+        window = _main_guide(conn)
+        assert window.getControl(win_guide.PANEL_CHANNELS_ID).size() == 0
+
+        delta = _channel(conn, pid, "d", "Delta", 2)
+        conn.execute("UPDATE channel SET group_id = ? WHERE id = ?", (news, delta))
+        _bump_generation(9)
+        _notify_refreshed(window)
+
+        # Still the Groups list: nothing built for the Channel panel.
+        assert window.getProperty('panel_mode') == 'groups'
+        assert window.getControl(win_guide.PANEL_CHANNELS_ID).size() == 0
+
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))  # groups -> channel rows
+
+        assert _panel_labels(window, win_guide.PANEL_CHANNELS_ID) == \
+            _column_labels(window) == ['Alpha', 'Delta']
+    finally:
+        conn.close()
+
+
+def test_open_logs_the_live_tv_view_ready_line_with_the_channel_count(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        for position, name in enumerate(("Alpha", "Beta", "Gamma")):
+            _channel(conn, pid, name.lower(), name, position)
+        xbmc.log_calls[:] = []
+
+        _window(conn)
+
+        lines = [msg for msg, level in xbmc.log_calls
+                 if level == xbmc.LOGINFO and 'Live TV view ready' in msg]
+        assert len(lines) == 1
+        assert re.search(r'Live TV view ready in \d+ ms \(3 channels, \d+ list items\)', lines[0])
+    finally:
+        conn.close()
+
+
+def test_open_computes_each_channels_initials_once(tmp_path, monkeypatch):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        for position, name in enumerate(("Alpha", "Beta Sports", "Gamma")):
+            _channel(conn, pid, name.lower(), name, position)
+        computed = []
+        real_initials = guide.channel_initials
+
+        def _counting_initials(name):
+            computed.append(name)
+            return real_initials(name)
+
+        monkeypatch.setattr(guide, 'channel_initials', _counting_initials)
+        window = _window(conn)
+
+        # Column and Channel panel rows both show: still one call per row.
+        assert sorted(computed) == ['Alpha', 'Beta Sports', 'Gamma']
+        assert window.getControl(win_guide.PANEL_CHANNELS_ID).size() == 3
+    finally:
+        conn.close()
+
+
+def test_open_fetches_groups_and_providers_once(tmp_path, monkeypatch):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        calls = {'groups': 0, 'providers': 0}
+        real_groups = channels.list_groups
+        real_providers = providers.list_providers
+
+        def _counting_groups(conn):
+            calls['groups'] += 1
+            return real_groups(conn)
+
+        def _counting_providers(conn):
+            calls['providers'] += 1
+            return real_providers(conn)
+
+        monkeypatch.setattr(channels, 'list_groups', _counting_groups)
+        monkeypatch.setattr(providers, 'list_providers', _counting_providers)
+        window = _window(conn)
+
+        assert calls == {'groups': 1, 'providers': 1}
+        assert window.getProperty('guide_filter') == 'String 32038'
+    finally:
+        conn.close()
+
