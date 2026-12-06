@@ -1,6 +1,6 @@
 import sqlite3
 
-from kodimate import channels, db
+from kodimate import catchup, channels, db, urls
 
 
 def _conn(tmp_path):
@@ -150,6 +150,84 @@ def test_catchup_supported_true_for_m3u_default_mode_xc_shaped_url(tmp_path):
         )
         rows = channels.list_channels(conn)
         assert rows[0]['catchup_supported'] is True
+    finally:
+        conn.close()
+
+
+# -- catchup_supported laziness and equivalence (issue #103, GO-01) --------
+
+# Every catchup_mode urls.py knows, plus one it does not (falls back to
+# 'default'), the two catchup_source shapes and the URL shapes test_urls.py
+# covers.
+_CATCHUP_MODES = (
+    'default', 'append', 'shift', 'timeshift', 'flussonic', 'flussonic-hls',
+    'flussonic-ts', 'fs', 'xc', 'vod', 'bogus',
+)
+
+
+def _catchup_variety(conn):
+    """One M3U Channel per mode x catchup_source x URL shape x catchup_days
+    combination. Returns {channel_key: the urls.m3u_catchup_supported()
+    input for it}."""
+    pid = _provider(conn)
+    fixtures = {}
+    for mode in _CATCHUP_MODES:
+        for source in (None, 'http://host/vod?from={utc}'):
+            for stream_url in ('http://host/live.m3u8', 'https://xc.example/live/user/pass/7.ts'):
+                for days in (None, 0, 7):
+                    key = 'c%d' % (len(fixtures) + 1)
+                    conn.execute(
+                        "INSERT INTO channel (provider_id, channel_key, name, normalised_name, "
+                        "stream_url, position, catchup_days, catchup_mode, catchup_source) "
+                        "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (pid, key, key, key, stream_url, len(fixtures), days, mode, source),
+                    )
+                    fixtures[key] = {
+                        'stream_url': stream_url, 'catchup_mode': mode,
+                        'catchup_source': source, 'catchup_days': days,
+                    }
+    return fixtures
+
+
+def test_catchup_supported_keeps_its_value_for_every_m3u_shape(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        fixtures = _catchup_variety(conn)
+        rows = {row['channel_key']: row for row in channels.list_channels(conn)}
+        for key, fixture in fixtures.items():
+            expected = urls.m3u_catchup_supported(fixture)
+            assert rows[key]['catchup_supported'] is expected
+            # What the Guide and the Catch-up browser derive from the row.
+            assert catchup.effective_window_days(
+                rows[key]['catchup_days'], None, url_supported=rows[key]['catchup_supported'],
+            ) == catchup.effective_window_days(
+                fixture['catchup_days'], None, url_supported=expected,
+            )
+    finally:
+        conn.close()
+
+
+def test_list_channels_checks_the_catchup_url_only_where_a_window_needs_it(
+        tmp_path, monkeypatch):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        for position, (key, days) in enumerate((("null", None), ("zero", 0), ("days", 7))):
+            conn.execute(
+                "INSERT INTO channel (provider_id, channel_key, name, normalised_name, "
+                "stream_url, position, catchup_days, catchup_mode) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, 'default')",
+                (pid, key, key, key, 'http://host/%s.m3u8' % key, position, days),
+            )
+        checked = []
+
+        def _check(channel):
+            checked.append(channel['stream_url'])
+            return True
+
+        monkeypatch.setattr(urls, 'm3u_catchup_supported', _check)
+        channels.list_channels(conn)
+        assert checked == ['http://host/days.m3u8']
     finally:
         conn.close()
 
