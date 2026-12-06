@@ -11,7 +11,7 @@ How the service and script coordinate Refresh over `Window(10000)` properties, a
 
 ## Changes made by the script
 
-The Manage Groups screen writes Hidden Group Overrides without the service. When it closes and anything changed it calls `ipc.advance_generation()`: that reads `db_generation`, adds one, writes it back, and sends the same `refreshed` NotifyAll (with no provider ids). The generation property stays the truth, so an open Live TV view re-renders exactly as it does after a Refresh.
+The Manage Groups screen writes Hidden Group Overrides without the service. `ManageGroupsWindow.close()` advances only when an OK actually changed something: it calls `ipc.advance_generation()`, which reads `db_generation`, adds one, writes it back, and sends the same `refreshed` NotifyAll (with no provider ids). No service round-trip is involved. The generation property stays the truth, so an open Live TV view re-renders exactly as it does after a Refresh.
 
 ## Push wake-up
 
