@@ -153,6 +153,9 @@ class Control(object):
     def setVisible(self, visible):
         self._visible = visible
 
+    def isVisible(self):
+        return self._visible
+
     def addItem(self, item):
         self._items.append(item)
 

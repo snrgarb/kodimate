@@ -1,6 +1,6 @@
 import sqlite3
 
-from kodimate import db, history
+from kodimate import channels, db, history
 
 
 def _conn(tmp_path):
@@ -159,3 +159,22 @@ def test_recent_channels_apply_the_limit_after_exclusions(tmp_path):
     rows = history.recent_channels(conn, limit=20)
 
     assert [row['channel_key'] for row in rows] == ['k{0}'.format(n) for n in range(23, 3, -1)]
+
+
+def test_recent_leaves_out_channels_in_a_hidden_group(tmp_path):
+    conn = _conn(tmp_path)
+    pid = _provider(conn)
+    gid = conn.execute(
+        "INSERT INTO channel_group (provider_id, name, sort_order) VALUES (?, 'Sports', 0)",
+        (pid,),
+    ).lastrowid
+    a = _channel(conn, pid, "a")
+    _channel(conn, pid, "b", position=1)
+    conn.execute("UPDATE channel SET group_id = ? WHERE id = ?", (gid, a))
+    history.record_played(conn, pid, "a", _at(1))
+    history.record_played(conn, pid, "b", _at(2))
+    assert [row['channel_key'] for row in history.recent_channels(conn)] == ['b', 'a']
+
+    channels.set_group_hidden(conn, pid, "Sports", True)
+
+    assert [row['channel_key'] for row in history.recent_channels(conn)] == ['b']

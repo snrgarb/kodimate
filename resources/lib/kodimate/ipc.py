@@ -3,6 +3,7 @@
 
 See docs/design/refresh-ipc.md for the property contract.
 """
+import json
 import threading
 import time
 
@@ -54,6 +55,33 @@ def pop_refresh_result(provider_id, window=None):
     if value:
         window.setProperty(key, '')
     return value or None
+
+
+def refreshed_builtin(generation, provider_ids=()):
+    """The NotifyAll wake-up the service sends after a Refresh; the script
+    sends the same one for a change it made itself (docs/design/refresh-ipc.md)."""
+    payload = json.dumps({
+        "generation": generation,
+        "providers": [int(i) for i in provider_ids],
+    })
+    escaped = payload.replace('\\', '\\\\').replace('"', '\\"')
+    return 'NotifyAll(script.kodimate,refreshed,"{0}")'.format(escaped)
+
+
+def _notify_refreshed(generation):
+    xbmc.executebuiltin(refreshed_builtin(generation))
+
+
+def advance_generation(window=None, notify=None):
+    """Advance `db_generation` and send the `refreshed` wake-up from the
+    script side, for a change the service did not make (the Manage Groups
+    screen's Group Overrides), so open views re-render. `notify(generation)`
+    defaults to the NotifyAll builtin. Returns the new generation."""
+    window = window or _default_window()
+    generation = db_generation(window) + 1
+    window.setProperty(_PREFIX + 'db_generation', str(generation))
+    (notify or _notify_refreshed)(generation)
+    return generation
 
 
 class GenerationWatcher(xbmc.Monitor):

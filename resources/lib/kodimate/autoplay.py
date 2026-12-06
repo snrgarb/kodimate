@@ -39,9 +39,11 @@ def last_channel_key_pair(conn):
 
 def resolve_autoplay_channel(conn):
     """(provider_id, channel_key) to autoplay on startup, or None if there
-    is nothing listable. The remembered last channel is used only while it
-    is still listable; otherwise falls back to the first listable channel
-    (channels.list_channels() order)."""
+    is nothing listable. The remembered last channel is used while it is
+    still listed (a Hidden Group does not stop its autoplay: hiding is about
+    browsing); otherwise falls back to the first channel All channels would
+    list (channels.list_channels() order), skipping Channels in a Hidden
+    Group."""
     row = conn.execute(
         "SELECT value FROM meta WHERE key = ?", (_KEY_PROVIDER_ID,)
     ).fetchone()
@@ -64,6 +66,7 @@ def resolve_autoplay_channel(conn):
     first = conn.execute(
         "SELECT c.provider_id, c.channel_key" + channels._BASE_JOIN
         + " AND COALESCE(o.hidden, 0) = 0"
+        + " AND " + channels._NOT_HIDDEN_GROUP
         + " ORDER BY p.sort_order, p.id, c.position, c.id LIMIT 1"
     ).fetchone()
     if first is None:

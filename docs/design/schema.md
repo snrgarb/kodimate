@@ -32,6 +32,10 @@ Same columns as `programme`. Created per EPG refresh, dropped by the swap and at
 
 `provider_id`, `channel_key`, `number` (nullable), `hidden` (bool), `favourite` (bool), `favourite_order` (nullable); PK(`provider_id`, `channel_key`). Deliberately not FK'd to `channel.id`, so Overrides survive the `channel` rows being rebuilt on Refresh.
 
+### group_override
+
+`provider_id`, `name`, `hidden` (bool); PK(`provider_id`, `name`). The Hidden Group Override (schema v7): keyed like `channel_group` by (Provider, Group name), deliberately not FK'd to `channel_group.id`, so it survives Refresh rebuilding Groups. A Channel's Group is hidden when a matching row has `hidden = 1`; the Channels are then left out of All channels, Guide, Zapping, Recent and the Catch-up browser, but stay in Favourites.
+
 ### channel_history
 
 `provider_id`, `channel_key`, `last_played_at` (UTC ISO `YYYY-MM-DDTHH:MM:SSZ`); PK(`provider_id`, `channel_key`). Recent (schema v6): written by the script when a Playback Session enters Playing (a Catch-up session writes its Channel's row), as a replace so the row's rowid also orders plays within one second, and trimmed to the newest 50 rows in the same transaction. Keyed like `channel_override` (no FK to `channel.id`), so it survives Refresh; purged with the Channel (7 days Stale) and with a Deleted Provider. Read newest first (`last_played_at DESC, rowid DESC`) by the plugin's Recent widget, which treats a missing table (database not yet migrated) as empty.
@@ -72,7 +76,7 @@ A Programme is playable when its Channel's Effective Catch-up Window is > 0, `pr
 - A Channel's `epg_channel_id` is matched, on every Refresh, against its Provider's `epg_channel` rows: by exact `tvg-id`/`epg_channel_id` (after stripping a trailing `(srcNN)`-style suffix), else by Normalised Name, else left unmatched (`NULL`).
 - Providers are refreshed sequentially.
 - A Refresh commits nothing if the Provider's `config_version` changed since it started.
-- `provider` rows with `deleted_at` set are cascaded (epg_source, channel_group, channel, programme, channel_override, channel_history) by the service, which then bumps the Generation; leftovers are also purged at service startup.
+- `provider` rows with `deleted_at` set are cascaded (epg_source, channel_group, group_override, channel, programme, channel_override, channel_history) by the service, which then bumps the Generation; leftovers are also purged at service startup.
 - Rebuild is skipped for Providers with `enabled = 0`.
 
 ## Connections
@@ -81,4 +85,4 @@ WAL journal mode, `synchronous=NORMAL`, `busy_timeout` 5 s. Both processes open 
 
 ## Visibility
 
-A Channel is listable (list, Guide, Zapping) when it is not Stale and not Hidden. Channels of a Disabled or Deleted Provider are never listable.
+A Channel is listable (list, Guide, Zapping) when it is not Stale and not Hidden. Channels of a Disabled or Deleted Provider are never listable. Channels in a Hidden Group are not listable either, except in Favourites (CONTEXT.md "Hidden Group"); they keep playing when a Play request or autoplay targets them.

@@ -587,3 +587,23 @@ def test_request_watcher_wakes_only_on_kodimates_play_request():
     watcher.stop()
     watcher.onNotification('script.kodimate', 'Other.play_request', '{}')
     assert calls == [1]
+
+
+def test_advance_generation_bumps_the_property_and_notifies():
+    window = FakeWindow()
+    sent = []
+    assert ipc.advance_generation(window=window, notify=sent.append) == 1
+    assert ipc.advance_generation(window=window, notify=sent.append) == 2
+    assert window.getProperty('script.kodimate.db_generation') == '2'
+    assert sent == [1, 2]
+
+
+def test_advance_generation_default_notify_is_the_refreshed_builtin():
+    import xbmc
+    window = FakeWindow()
+    del xbmc.executebuiltin_calls[:]
+    assert ipc.advance_generation(window=window) == 1
+    assert xbmc.executebuiltin_calls == [
+        'NotifyAll(script.kodimate,refreshed,'
+        '"{\\"generation\\": 1, \\"providers\\": []}")'
+    ]
