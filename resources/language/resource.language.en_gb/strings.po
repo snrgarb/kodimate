@@ -344,10 +344,6 @@ msgctxt "#32081"
 msgid "This will remove %s's channels, favourites and channel edits."
 msgstr ""
 
-msgctxt "#32082"
-msgid "Guide"
-msgstr ""
-
 msgctxt "#32083"
 msgid "No information"
 msgstr ""
@@ -562,10 +558,6 @@ msgstr ""
 
 msgctxt "#32137"
 msgid "Open"
-msgstr ""
-
-msgctxt "#32138"
-msgid "Channels"
 msgstr ""
 
 msgctxt "#32139"

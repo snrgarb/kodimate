@@ -24,11 +24,9 @@ from .rail import (  # noqa: F401 (re-exported)
 )
 
 CHANNEL_LIST_ID = 500
-# Channel panel (issue #88): the header button, the channel rows, and the
-# Groups list shown in their place. PANEL_LIST_ID is the Groups list.
+# The Groups list (issue #88, #104) fills the panel below the rail: the
+# Channel panel's only list now that its channel rows are gone.
 PANEL_LIST_ID = 520
-PANEL_HEADER_ID = 521
-PANEL_CHANNELS_ID = 522
 
 _STR_NO_INFO = 32083
 _STR_NO_EVENT = 32139
@@ -183,8 +181,6 @@ class GuideWindow(BaseWindow):
     # With restore_last_list: if focus_channel_id is not in that list, show
     # the channel's own group instead (a "show this channel" request).
     focus_must_show = False
-    # Open with the Groups list showing and focused (the main entry point).
-    start_in_groups = False
     scheduler = None
     request_router = None  # ipc.request_router unless a test injects one
 
@@ -236,13 +232,6 @@ class GuideWindow(BaseWindow):
         self._zone = 'column'
         self._collapsed = set()
         self._panel_rows = []
-        # The Channel panel's channel rows are built on their first show
-        # (issue #103): nothing to build yet.
-        self._panel_channels_dirty = True
-        # The playing channel the panel's rows were built with, so a show
-        # after the playing channel changed re-marks it (issue #103).
-        self._panel_playing_key = None
-        self._set_panel_mode(guide.PANEL_CHANNELS)
         self._rail_focus_id = RAIL_LIVETV_ID
 
         self._channel_rows = self._query_rows()
@@ -271,24 +260,20 @@ class GuideWindow(BaseWindow):
             self.getControl(CHANNEL_LIST_ID).selectItem(index)
         self._top_row = guide.compute_top_row(0, index, visible_rows=_VISIBLE_ROWS)
         self._last_selected = index
-        # One query each, shared by the filter header and the Groups list
-        # (issue #103).
+        # One query each, shared with the Groups list (issue #103).
         groups = channels.list_groups(self.conn)
         provider_rows = providers.list_providers(self.conn)
-        self._update_filter_header(groups=groups, provider_rows=provider_rows)
         self._render_panel(groups=groups, provider_rows=provider_rows)
-        if self.start_in_groups:
-            # The Groups list shows from now on: the Channel panel's rows
-            # wait for their first show (issue #103).
-            self._set_panel_mode(guide.PANEL_GROUPS)
-        self._refresh_channel_panel(keep_index=index)
         self._build_pool()
         self._load_programmes()
         # Created last (after the pool) so draw order -- which follows
         # control creation order for Python-created controls -- puts it
         # above every cell, including the cursor cell.
         self._create_now_line()
-        if self.start_in_groups:
+        # The main entry (default.py) opens with the Groups list focused and
+        # the last list restored; a "show this channel" request keeps focus
+        # where it put it, in the Channel column.
+        if self.restore_last_list and not self.focus_must_show:
             self._zone = 'panel'
         self._relayout()
         self._apply_zone()
@@ -302,11 +287,11 @@ class GuideWindow(BaseWindow):
         # Below any Playback window opened over this view, which zaps on a
         # Play request instead (issue #91).
         self._request_token = self.request_router.add(('play', 'guide'), self._on_request)
-        # "List items" counts the rows in the three lists this open filled:
-        # the Channel column, the Channel panel and the Groups list.
+        # "List items" counts the rows in the two lists this open filled: the
+        # Channel column and the Groups list.
         items = sum(
             self.getControl(control_id).size()
-            for control_id in (CHANNEL_LIST_ID, PANEL_CHANNELS_ID, PANEL_LIST_ID)
+            for control_id in (CHANNEL_LIST_ID, PANEL_LIST_ID)
         )
         log.log("Kodimate: Live TV view ready in %d ms (%d channels, %d list items); "
                 "timed from _first_init"
@@ -316,28 +301,20 @@ class GuideWindow(BaseWindow):
         if self._zone == 'rail':
             self.setFocusId(self._rail_focus_id)
         elif self._zone == 'panel':
-            self.setFocusId(PANEL_LIST_ID if self._panel_mode == guide.PANEL_GROUPS else PANEL_CHANNELS_ID)
+            self.setFocusId(PANEL_LIST_ID)
         else:
             self.setFocusId(CHANNEL_LIST_ID)
         # The skin draws the focused row's channel cell per zone: full
         # focus fill in the column zone, accent bar in the grid zone.
         self.setProperty('guide_zone', self._zone)
+        self.setProperty('rail_selected', 'favourites' if self._favourites else 'livetv')
         self._update_hints()
-
-    def _panel_focus(self):
-        """What has focus inside the Channel panel, for its hints."""
-        if self._panel_mode == guide.PANEL_GROUPS:
-            return guide.PANEL_GROUPS
-        if self.getFocusId() == PANEL_HEADER_ID:
-            return guide.PANEL_HEADER
-        return guide.PANEL_CHANNELS
 
     def _update_hints(self):
         addon = xbmcaddon.Addon()
         get_string = addon.getLocalizedString
-        panel_focus = self._panel_focus()
-        self.setProperty('hint_bar', guide.hint_text(self._zone, get_string, panel_focus))
-        slots = guide.hint_slots(self._zone, get_string, panel_focus)
+        self.setProperty('hint_bar', guide.hint_text(self._zone, get_string))
+        slots = guide.hint_slots(self._zone, get_string)
         for i in range(_HINT_SLOT_COUNT):
             slot = slots[i] if i < len(slots) else {'icon': '', 'key': '', 'verb': '', 'texture': ''}
             n = i + 1
@@ -420,7 +397,7 @@ class GuideWindow(BaseWindow):
 
     def _focus_channel(self, channel_id, any_filter):
         """Select the Channel with table id `channel_id` in the Channel
-        column (and the panel's rows), focus in the column. With
+        column, focus in the column. With
         `any_filter`, a Channel the active filter hides switches the Guide
         to the Channel's own group first (not All channels, which can be tens
         of thousands of rows). A Channel no list shows (Hidden) leaves the
@@ -439,7 +416,6 @@ class GuideWindow(BaseWindow):
                 self.getControl(CHANNEL_LIST_ID).selectItem(index)
                 self._top_row = guide.compute_top_row(self._top_row, index, visible_rows=_VISIBLE_ROWS)
                 self._last_selected = index
-            self._show_channel_rows()
             self._relayout()
         self._apply_zone()
 
@@ -467,8 +443,6 @@ class GuideWindow(BaseWindow):
         old_offset = selected - self._top_row
         old_row = self._channel_row_at(selected)
         old_key = (old_row['provider_id'], old_row['channel_key']) if old_row else None
-        panel_row = self._channel_row_at(self.getControl(PANEL_CHANNELS_ID).getSelectedPosition())
-        panel_key = (panel_row['provider_id'], panel_row['channel_key']) if panel_row else None
 
         fell_back = not self._filter_still_valid()
         if fell_back:
@@ -500,23 +474,11 @@ class GuideWindow(BaseWindow):
             control.selectItem(new_index)
         self._last_selected = new_index
 
-        self._update_filter_header()
         self._load_programmes()
         self._relayout()
+        # Re-list the Groups list (a Group may be gone or added) on the
+        # active filter's row.
         self._render_panel()
-        # The panel's rows follow the column's channel, unless the panel has
-        # focus: then the row the user is on stays selected.
-        panel_index = self._channel_index_of(panel_key, new_index) if self._zone == 'panel' else new_index
-        self._refresh_channel_panel(keep_index=panel_index)
-
-    def _channel_index_of(self, key, fallback):
-        """Index in _channel_rows of the (provider_id, channel_key) `key`,
-        else `fallback`."""
-        if key is not None:
-            for index, row in enumerate(self._channel_rows):
-                if (row['provider_id'], row['channel_key']) == key:
-                    return index
-        return fallback
 
     def _stop_window_work(self):
         """BaseWindow hook, under _lock: a tick or notification already
@@ -542,11 +504,7 @@ class GuideWindow(BaseWindow):
             self._handle_right()
             return
         if action_id in (xbmcgui.ACTION_MOVE_UP, xbmcgui.ACTION_MOVE_DOWN):
-            if self._zone == 'panel':
-                # The skin moves focus between the header and the rows;
-                # the hints follow it.
-                self._update_hints()
-            elif self._zone != 'rail':
+            if self._zone not in ('rail', 'panel'):
                 self._handle_vertical_move()
             return
         if action_id in (_ACTION_PAGE_UP, _ACTION_PAGE_DOWN):
@@ -576,21 +534,17 @@ class GuideWindow(BaseWindow):
         next_zone = guide.zone_transition(self._zone, 'left')
         if next_zone == self._zone:
             return
-        with self._lock:
-            if next_zone == 'panel':
-                self._show_channel_rows()
-            self._zone = next_zone
+        if next_zone == 'panel':
+            # The Groups list, on the active filter's row.
+            self._open_groups_list()
+            return
+        self._zone = next_zone
         self._apply_zone()
 
     def _handle_back(self):
-        target = guide.back_target(self._zone, self._panel_mode)
+        target = guide.back_target(self._zone)
         if target == 'groups':
             self._open_groups_list()
-            return
-        if target == 'channels':
-            with self._lock:
-                self._show_channel_rows()
-            self._apply_zone()
             return
         self.close()
 
@@ -601,15 +555,21 @@ class GuideWindow(BaseWindow):
         if self._zone == 'rail':
             self._rail_focus_id = self.getFocusId()
         if self._zone == 'panel':
-            if self._panel_mode == guide.PANEL_GROUPS:
-                self._pick_groups_row()
-            elif self.getFocusId() == PANEL_HEADER_ID:
-                self._zone = 'column'
+            row = self._selected_panel_row()
+            if row is not None and row['kind'] == 'provider':
+                # A Provider header: the filter is unchanged, focus moves on
+                # to the Channel column.
+                with self._lock:
+                    self._zone = 'column'
                 self._apply_zone()
-            else:
-                self._select_channel_from_panel()
+                return
+            self._pick_groups_row()
             return
         next_zone = guide.zone_transition(self._zone, 'right')
+        if next_zone == 'panel':
+            # The Groups list, on the active filter's row.
+            self._open_groups_list()
+            return
         with self._lock:
             self._zone = next_zone
             self._apply_zone()
@@ -681,13 +641,6 @@ class GuideWindow(BaseWindow):
         if control_id == RAIL_SETTINGS_ID:
             self._rail_focus_id = control_id
             self._open_settings()
-            return
-        if control_id == PANEL_HEADER_ID:
-            self._open_groups_list()
-            return
-        if control_id == PANEL_CHANNELS_ID:
-            if self._select_channel_from_panel():
-                self._play_selected_channel()
             return
         if control_id == PANEL_LIST_ID:
             row = self._selected_panel_row()
@@ -824,7 +777,6 @@ class GuideWindow(BaseWindow):
             self._top_row = max(0, min(self._top_row, max_top))
             self._load_programmes()
             self._relayout()
-            self._refresh_channel_panel(keep_index=new_index)
         self._apply_zone()
 
     def _channel_row_at(self, index):
@@ -868,22 +820,6 @@ class GuideWindow(BaseWindow):
             provider_id=self._provider_id,
         )
 
-    def _update_filter_header(self, groups=None, provider_rows=None):
-        """`groups`/`provider_rows` are optional: _first_init passes the ones
-        it already fetched, every other caller queries them (issue #103)."""
-        addon = xbmcaddon.Addon()
-        if groups is None:
-            groups = channels.list_groups(self.conn)
-        if provider_rows is None:
-            provider_rows = providers.list_providers(self.conn)
-        label = guide.filter_label(
-            self._group_id, self._favourites, groups,
-            addon.getLocalizedString(_STR_ALL_CHANNELS), addon.getLocalizedString(_STR_FAVOURITES),
-            provider_id=self._provider_id, providers=provider_rows,
-        )
-        self.setProperty('guide_filter', label)
-        self.setProperty('rail_selected', 'favourites' if self._favourites else 'livetv')
-
     def _selected_panel_row(self):
         position = self.getControl(PANEL_LIST_ID).getSelectedPosition()
         if 0 <= position < len(self._panel_rows):
@@ -921,108 +857,35 @@ class GuideWindow(BaseWindow):
             index = selected_index if keep_index is None else max(0, min(keep_index, len(items) - 1))
             control.selectItem(index)
 
-    def _render_channel_panel(self, keep_index=None):
-        """Fill the Channel panel's channel rows from _channel_rows (the
-        Channel column's rows, same order) and select `keep_index`."""
-        playing_key = autoplay.last_channel_key_pair(self.conn)
-        rows = guide.channel_panel_rows(self._channel_rows, playing_key)
-        control = self.getControl(PANEL_CHANNELS_ID)
-        control.reset()
-        items = []
-        for row in rows:
-            # offscreen + one setProperties call: about half the cost per
-            # item, which matters with tens of thousands of channels.
-            item = xbmcgui.ListItem(label=row['name'], offscreen=True)
-            item.setProperties({
-                'number': str(row['number']),
-                'logo': row['logo'],
-                'initials': row['initials'],
-                'playing': '1' if row['playing'] else '0',
-            })
-            items.append(item)
-        control.addItems(items)
-        if items:
-            index = 0 if keep_index is None else max(0, min(keep_index, len(items) - 1))
-            control.selectItem(index)
-        self._panel_channels_dirty = False
-        self._panel_playing_key = playing_key
-
-    def _refresh_channel_panel(self, keep_index=None):
-        """_channel_rows changed: the panel's copies are stale, so rebuild
-        them now if they are showing, else on the next show (issue #103)."""
-        self._panel_channels_dirty = True
-        if self._panel_mode == guide.PANEL_CHANNELS:
-            self._ensure_channel_panel(keep_index=keep_index)
-
-    def _ensure_channel_panel(self, keep_index=None):
-        """Build the panel's rows if they are stale (their first show,
-        _channel_rows changed since, or the playing channel changed since
-        they were built), else just select `keep_index`."""
-        if self._panel_channels_dirty or \
-                autoplay.last_channel_key_pair(self.conn) != self._panel_playing_key:
-            self._render_channel_panel(keep_index=keep_index)
-            return
-        control = self.getControl(PANEL_CHANNELS_ID)
-        if keep_index is not None and control.size():
-            control.selectItem(max(0, min(keep_index, control.size() - 1)))
-
-    def _set_panel_mode(self, mode):
-        self._panel_mode = mode
-        self.setProperty('panel_mode', mode)
-
-    def _show_channel_rows(self):
-        """Switch the panel to its channel rows, built if stale, with the
-        Channel column's selected channel selected. Caller holds _lock."""
-        self._set_panel_mode(guide.PANEL_CHANNELS)
-        self._ensure_channel_panel(self.getControl(CHANNEL_LIST_ID).getSelectedPosition())
-
     def _open_groups_list(self):
-        """Show the Groups list in the panel, the active filter's row
-        selected, and focus it: OK on the header, or Back from the Channel
-        column or the grid."""
+        """Show the Groups list, the active filter's row selected, and focus
+        it: Left from the Channel column, Right from the rail, or Back from
+        the Channel column or the grid."""
         with self._lock:
             was_grid = self._zone == 'grid'
             self._zone = 'panel'
-            self._set_panel_mode(guide.PANEL_GROUPS)
             self._render_panel()
             if was_grid:
                 self._relayout()  # drop the cursor cell
         self._apply_zone()
 
     def _pick_groups_row(self):
-        """OK or Right on a Groups list row: a filter row applies its filter;
-        both a filter row and a Provider header return to the channel rows."""
+        """OK or Right on a Groups list filter row: apply its filter and
+        focus the Channel column. A Provider header has its own handling
+        (OK collapses it, Right moves to the column)."""
         row = self._selected_panel_row()
-        if row is None:
+        if row is None or row['kind'] == 'provider':
             return
-        if row['kind'] == 'provider':
-            with self._lock:
-                self._show_channel_rows()
-            self._apply_zone()
-            return
-        self._apply_filter(guide.picked_filter(row))
-
-    def _select_channel_from_panel(self):
-        """Move the Channel column to the panel's selected channel and focus
-        the column. False when the panel has no channel rows."""
-        with self._lock:
-            index = self.getControl(PANEL_CHANNELS_ID).getSelectedPosition()
-            found = self._channel_row_at(index) is not None
-            self._zone = 'column'
-            if found:
-                self.getControl(CHANNEL_LIST_ID).selectItem(index)
-                self._handle_vertical_move()
-        self._apply_zone()
-        return found
+        self._apply_filter(guide.picked_filter(row), zone='column')
 
     def _apply_filter(self, filter_state, zone=None):
         """Apply filter state X: the one path for changing what the Guide
         shows. `filter_state` is {'provider_id', 'group_id', 'favourites'}
         (as guide.picked_filter returns). Requeries the Channel column,
-        resets it to its first row, reloads programmes, updates the header
-        and the strip, re-lists the Groups list's active marker and leaves
-        the Channel panel on its channel rows. Focus goes to `zone` when
-        given ('column', 'panel', ...), else stays in the current zone."""
+        resets it to its first row, reloads programmes, updates the strip,
+        and re-lists the Groups list on its new active row. Focus goes to
+        `zone` when given ('column', 'panel', ...), else stays in the current
+        zone."""
         with self._lock:
             self._set_filter_state(filter_state)
             last_list.save(self.conn, filter_state)
@@ -1030,13 +893,9 @@ class GuideWindow(BaseWindow):
             self._populate_channel_list()
             self._top_row = 0
             self._last_selected = 0
-            self._update_filter_header()
             self._load_programmes()
             self._relayout()
-            selected_panel = self.getControl(PANEL_LIST_ID).getSelectedPosition()
-            self._render_panel(keep_index=selected_panel)
-            self._set_panel_mode(guide.PANEL_CHANNELS)
-            self._refresh_channel_panel(keep_index=0)
+            self._render_panel()
             if zone is not None:
                 self._zone = zone
         self._apply_zone()
@@ -1049,14 +908,10 @@ class GuideWindow(BaseWindow):
         for index, row in enumerate(self._channel_rows):
             item = xbmcgui.ListItem(label=row['name'], offscreen=True)
             window_days = self._window_days_for_channel(index)
-            # Kept on the row so the Channel panel reuses it, not recomputes
-            # it (issue #103).
-            initials = guide.channel_initials(row['name'])
-            row['initials'] = initials
             item.setProperties({
                 'number': str(row['number']),
                 'logo': row.get('logo_url') or '',
-                'initials': initials,
+                'initials': guide.channel_initials(row['name']),
                 'catchup': '1' if window_days else '0',
                 'playing': '1' if (row['provider_id'], row['channel_key']) == playing_key else '0',
                 'favourite': '1' if row['favourite'] else '0',
@@ -1586,10 +1441,6 @@ class GuideWindow(BaseWindow):
         prev_selected = self._last_selected
         if selected == prev_selected:
             return
-        # The Channel panel's selected row tracks the column's channel (its
-        # rows are the column's, same order). selectItem only: no focus
-        # change, no re-render.
-        self.getControl(PANEL_CHANNELS_ID).selectItem(selected)
 
         prev_top = self._top_row
         new_top = guide.compute_top_row(self._top_row, selected, visible_rows=_VISIBLE_ROWS)
