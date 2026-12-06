@@ -103,10 +103,21 @@ def browse(conn):
 
 def channel_group(conn, channel_id):
     """Filter state for `channel_id`'s own group (or its Provider when it
-    has none), or None for an unknown channel."""
+    has none), or None for an unknown channel. A Hidden Group is treated
+    like a Group that is gone: the filter falls to All channels."""
     row = conn.execute(
-        "SELECT provider_id, group_id FROM channel WHERE id = ?", (channel_id,)
+        "SELECT c.provider_id, c.group_id, COALESCE(go.hidden, 0) "
+        "FROM channel c "
+        "LEFT JOIN channel_group g ON g.id = c.group_id "
+        "LEFT JOIN group_override go "
+        "ON go.provider_id = g.provider_id AND go.name = g.name "
+        "WHERE c.id = ?",
+        (channel_id,),
     ).fetchone()
     if row is None:
         return None
+    if row[1] is None:
+        return {'provider_id': row[0], 'group_id': None, 'favourites': False}
+    if row[2]:
+        return dict(ALL)
     return {'provider_id': row[0], 'group_id': row[1], 'favourites': False}

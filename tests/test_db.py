@@ -2,7 +2,7 @@ from kodimate import db
 
 EXPECTED_TABLES = {
     'provider', 'epg_source', 'epg_channel', 'channel_group',
-    'channel', 'channel_override', 'programme', 'meta',
+    'channel', 'channel_override', 'group_override', 'programme', 'meta',
 }
 
 
@@ -84,6 +84,54 @@ def test_v1_db_migrates_and_gains_server_timezone_column(tmp_path):
     try:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(provider)").fetchall()}
         assert 'server_timezone' in columns
+    finally:
+        conn.close()
+
+
+def test_v6_db_migrates_to_v7_adding_group_override(tmp_path):
+    path = str(tmp_path / "kodimate.db")
+    conn = db.open_db(path)
+    try:
+        conn.execute("DROP TABLE group_override")
+        conn.execute("UPDATE meta SET value = '6' WHERE key = 'schema_version'")
+        conn.execute("INSERT INTO provider (id, kind, name) VALUES (1, 'm3u', 'P1')")
+        conn.execute(
+            "INSERT INTO channel_group (id, provider_id, name, sort_order) VALUES (1, 1, 'Sports', 0)"
+        )
+        conn.execute(
+            "INSERT INTO channel (id, provider_id, channel_key, name, normalised_name, "
+            "stream_url, group_id, position) VALUES (1, 1, 'a', 'Alpha', 'alpha', 'http://x', 1, 0)"
+        )
+        conn.execute(
+            "INSERT INTO channel_override (provider_id, channel_key, hidden) VALUES (1, 'a', 1)"
+        )
+        conn.execute(
+            "INSERT INTO channel_history (provider_id, channel_key, last_played_at) "
+            "VALUES (1, 'a', '2026-01-01T00:00:00Z')"
+        )
+    finally:
+        conn.close()
+
+    conn = db.open_db(path)
+    try:
+        assert 'group_override' in _tables(conn)
+        columns = {row[1] for row in conn.execute("PRAGMA table_info(group_override)")}
+        assert columns == {'provider_id', 'name', 'hidden'}
+        assert conn.execute(
+            "SELECT value FROM meta WHERE key = 'schema_version'"
+        ).fetchone()[0] == '7'
+        assert conn.execute("SELECT COUNT(*) FROM channel_override").fetchone()[0] == 1
+        assert conn.execute("SELECT COUNT(*) FROM channel_history").fetchone()[0] == 1
+        assert conn.execute("SELECT name FROM channel_group WHERE id = 1").fetchone()[0] == 'Sports'
+        assert conn.execute("SELECT name FROM channel WHERE id = 1").fetchone()[0] == 'Alpha'
+
+        # Migrating again is a no-op: same version, same data.
+        db.migrate(conn)
+        assert conn.execute(
+            "SELECT value FROM meta WHERE key = 'schema_version'"
+        ).fetchone()[0] == '7'
+        assert conn.execute("SELECT COUNT(*) FROM group_override").fetchone()[0] == 0
+        assert conn.execute("SELECT COUNT(*) FROM channel").fetchone()[0] == 1
     finally:
         conn.close()
 

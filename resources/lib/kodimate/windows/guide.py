@@ -834,6 +834,14 @@ class GuideWindow(BaseWindow):
             provider_rows = providers.list_providers(self.conn)
         if groups is None:
             groups = channels.list_groups(self.conn)
+        # A Provider header with no shown Groups is not listed (CONTEXT.md
+        # "Hidden Group"); a Provider that has no Groups at all keeps it.
+        shown_provider_ids = {group['provider_id'] for group in groups}
+        providers_with_hidden = channels.providers_with_hidden_groups(self.conn)
+        provider_rows = [
+            row for row in provider_rows
+            if row['id'] in shown_provider_ids or row['id'] not in providers_with_hidden
+        ]
         self._panel_rows = guide.panel_rows(
             provider_rows, groups, self._collapsed,
             addon.getLocalizedString(_STR_ALL_CHANNELS), addon.getLocalizedString(_STR_FAVOURITES),

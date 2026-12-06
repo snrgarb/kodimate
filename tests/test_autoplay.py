@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 import pytest
 
-from kodimate import autoplay, channels, db
+from kodimate import autoplay, channels, db, playback
 
 
 def _conn(tmp_path):
@@ -198,3 +198,59 @@ def test_autoplay_fallback_is_the_first_listed_channel(tmp_path, case, expected)
         )
     finally:
         conn.close()
+
+
+def test_fallback_skips_channels_in_a_hidden_group(tmp_path):
+    conn = _conn(tmp_path)
+    pid = _provider(conn)
+    gid = conn.execute(
+        "INSERT INTO channel_group (provider_id, name, sort_order) VALUES (?, 'Sports', 0)",
+        (pid,),
+    ).lastrowid
+    _channel(conn, pid, "a", position=0)
+    _channel(conn, pid, "b", position=1)
+    conn.execute(
+        "UPDATE channel SET group_id = ? WHERE provider_id = ? AND channel_key = 'a'",
+        (gid, pid),
+    )
+    channels.set_group_hidden(conn, pid, "Sports", True)
+
+    assert autoplay.resolve_autoplay_channel(conn) == (pid, "b")
+
+
+def test_remembered_channel_in_a_hidden_group_still_autoplays(tmp_path):
+    conn = _conn(tmp_path)
+    pid = _provider(conn)
+    gid = conn.execute(
+        "INSERT INTO channel_group (provider_id, name, sort_order) VALUES (?, 'Sports', 0)",
+        (pid,),
+    ).lastrowid
+    _channel(conn, pid, "a", position=0)
+    _channel(conn, pid, "b", position=1)
+    conn.execute(
+        "UPDATE channel SET group_id = ? WHERE provider_id = ? AND channel_key = 'b'",
+        (gid, pid),
+    )
+    channels.set_group_hidden(conn, pid, "Sports", True)
+    autoplay.remember_last_channel(conn, pid, "b")
+
+    assert autoplay.resolve_autoplay_channel(conn) == (pid, "b")
+
+
+def test_play_request_for_a_channel_in_a_hidden_group_still_plays(tmp_path):
+    conn = _conn(tmp_path)
+    pid = _provider(conn)
+    gid = conn.execute(
+        "INSERT INTO channel_group (provider_id, name, sort_order) VALUES (?, 'Sports', 0)",
+        (pid,),
+    ).lastrowid
+    cid = conn.execute(
+        "INSERT INTO channel (provider_id, channel_key, name, normalised_name, stream_url, "
+        "group_id, position) VALUES (?, 'a', 'Alpha', 'alpha', 'http://x/a', ?, 0)",
+        (pid, gid),
+    ).lastrowid
+    channels.set_group_hidden(conn, pid, "Sports", True)
+
+    key = channels.available_channel_key(conn, cid)
+    assert key == (pid, "a")
+    assert playback.load_snapshot(conn, *key)['channel_key'] == "a"

@@ -737,3 +737,85 @@ def test_programme_queries_split_long_id_lists_under_sqlite_variable_limit(tmp_p
         assert all(upcoming[i]['title'] == 'T%d' % (i - 1) for i in ids)
     finally:
         conn.close()
+
+
+# -- Hidden Group (CONTEXT.md, issue #105) ---------------------------------
+def test_hidden_group_drops_its_channels_but_not_its_favourites(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        sports = _group(conn, pid, name="Sports", sort_order=0)
+        news = _group(conn, pid, name="News", sort_order=1)
+        _channel(conn, pid, "s1", name="S1", group_id=sports, position=0)
+        _channel(conn, pid, "s2", name="S2", group_id=sports, position=1)
+        _channel(conn, pid, "n1", name="N1", group_id=news, position=2)
+        _override(conn, pid, "s2", favourite=1, favourite_order=0)
+
+        channels.set_group_hidden(conn, pid, "Sports", True)
+
+        assert [group['name'] for group in channels.list_groups(conn)] == ["News"]
+        assert [row['name'] for row in channels.list_channels(conn)] == ["N1"]
+        assert channels.list_channels(conn, group_id=sports) == []
+        assert [row['name'] for row in channels.list_channels(conn, favourites=True)] == ["S2"]
+    finally:
+        conn.close()
+
+
+def test_list_groups_include_hidden_reports_flag_and_channel_count(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        sports = _group(conn, pid, name="Sports", sort_order=0)
+        news = _group(conn, pid, name="News", sort_order=1)
+        _channel(conn, pid, "s1", group_id=sports)
+        _channel(conn, pid, "s2", group_id=sports,
+                 stale_since="2026-01-01T00:00:00Z")
+        _channel(conn, pid, "n1", group_id=news)
+
+        channels.set_group_hidden(conn, pid, "Sports", True)
+
+        rows = channels.list_groups(conn, include_hidden=True)
+        assert [(row['name'], row['hidden'], row['channel_count']) for row in rows] == [
+            ("Sports", True, 1), ("News", False, 1),
+        ]
+        assert channels.list_groups(conn) == [
+            {'id': news, 'provider_id': pid, 'name': "News"},
+        ]
+    finally:
+        conn.close()
+
+
+def test_set_all_groups_hidden_toggles_all_then_only_one_provider(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pa = _provider(conn, name="A", sort_order=0)
+        pb = _provider(conn, name="B", sort_order=1)
+        pd = _provider(conn, name="D", enabled=0, sort_order=2)
+        ga = _group(conn, pa, name="A1")
+        gb = _group(conn, pb, name="B1")
+        gd = _group(conn, pd, name="D1")
+        for provider_id, group_id, key in ((pa, ga, "a"), (pb, gb, "b"), (pd, gd, "d")):
+            _channel(conn, provider_id, key, group_id=group_id)
+
+        channels.set_all_groups_hidden(conn, True)
+        assert [row['hidden'] for row in channels.list_groups(conn, include_hidden=True)] == [
+            True, True,
+        ]
+        assert channels.list_groups(conn) == []
+        # A disabled Provider's Groups are left alone.
+        assert conn.execute(
+            "SELECT 1 FROM group_override WHERE provider_id = ? AND hidden = 1", (pd,)
+        ).fetchone() is None
+
+        channels.set_all_groups_hidden(conn, False)
+        assert [row['hidden'] for row in channels.list_groups(conn, include_hidden=True)] == [
+            False, False,
+        ]
+
+        channels.set_all_groups_hidden(conn, True, provider_id=pa)
+        assert [(row['name'], row['hidden'])
+                for row in channels.list_groups(conn, include_hidden=True)] == [
+            ("A1", True), ("B1", False),
+        ]
+    finally:
+        conn.close()

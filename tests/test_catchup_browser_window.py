@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from kodimate import catchup, db, guide, urls
+from kodimate import catchup, channels, db, guide, urls
 from kodimate.windows.catchup_browser import (
     CatchupBrowserWindow, CHANNEL_LIST_ID, PROGRAMME_LIST_ID,
     RAIL_LIVETV_ID, RAIL_CATCHUP_ID, RAIL_SETTINGS_ID, RAIL_FAVOURITES_ID, DESTINATION_FAVOURITES,
@@ -895,5 +895,28 @@ def test_right_from_favourites_rail_returns_to_channel_list_and_left_comes_back(
 
         window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_LEFT))
         assert window.getFocusId() == RAIL_FAVOURITES_ID
+    finally:
+        conn.close()
+
+
+def test_hidden_group_channel_is_left_out_of_the_all_channels_list(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        gid = conn.execute(
+            "INSERT INTO channel_group (provider_id, name, sort_order) VALUES (?, 'Sports', 0)",
+            (pid,),
+        ).lastrowid
+        _channel(conn, pid, "a", "Alpha", 0, catchup_days=7)
+        _channel(conn, pid, "b", "Beta", 1, catchup_days=7)
+        conn.execute(
+            "UPDATE channel SET group_id = ? WHERE provider_id = ? AND channel_key = 'a'",
+            (gid, pid),
+        )
+        channels.set_group_hidden(conn, pid, "Sports", True)
+
+        window = _window(conn)
+
+        assert [row['channel_key'] for row in window._channel_rows] == ['b']
     finally:
         conn.close()
