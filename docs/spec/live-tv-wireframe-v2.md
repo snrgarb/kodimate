@@ -173,6 +173,16 @@ At D2 = 80 px the grid area is y 367–927. The wireframe's hint bar sits at y 9
 
 ### Channel panel (D1a)
 
+> **Reversed by #104 (GS-01).** The panel now holds the Groups list only, from
+> the panel top down (y 69, full height): the filter header (button 521) and
+> the channel rows (list 522) are gone, along with their funnel and hint
+> textures and the `panel_mode` switch. The Groups list fills the rect, Left
+> from the Channel column and Right from the rail open it on the active
+> filter's row, OK/Right on a filter row applies the filter and moves to the
+> Channel column's first row, and Back on the Groups list closes the view.
+> Read the rows, header, navigation and hint bullets below as the D1a record
+> only; `CONTEXT.md` and the hint slots describe the current behaviour.
+
 - Rect x 133–503, y 69–1022, bg `#17191b`.
 - Header (y 69–134): the active filter's name, font12 white, x+21; filter glyph 32 px at the right, x+333. It is focusable: OK opens the Groups list in place.
 - Rows: 63 px tall. Number font12 `#cccccc` at x+19. Logo tile 67x57 `#2d3134` at x+52 with the logo fitted inside at 8 px padding, or initials font10 white when there's no logo. Name font12 `#cccccc` at x+159, truncated.
@@ -226,7 +236,7 @@ At D2 = 80 px the grid area is y 367–927. The wireframe's hint bar sits at y 9
 
 - [ ] Palette constants in `windows/guide.py` and the skin's `colordiffuse` values use the target tokens; no `#3a6ea5`, `#2a2a2a`, `#181818` left in the Live TV view.
 - [ ] Rail is 119 px wide on its own background, lists Guide · Catch-up · Favourites · Settings, and focus is visibly different from selection.
-- [ ] (D1a) The panel lists the filter's channels with number, logo tile and name, under a header that shows the filter name; OK on the header and Back from the Guide open the Groups list; the window tests for these paths pass.
+- [x] (D1a) ~~The panel lists the filter's channels with number, logo tile and name, under a header that shows the filter name; OK on the header and Back from the Guide open the Groups list~~ — reversed by #104: the panel is the Groups list only; the window tests for the current paths pass.
 - [ ] The strip has no background panel; the preview never stretches a channel logo to fill and never shows a bare grey square; the channel name is large and bold with no number; the HD badge is outlined; the title is bold; the description is 2 lines.
 - [ ] The date label shares the time labels' baseline; the now badge is a rounded pill centred on the now-line.
 - [ ] Channel column 176 px with logo tiles and initials fallback; rows at the D2 height; cells `#1d2022`; the cursor cell's progress is visible.

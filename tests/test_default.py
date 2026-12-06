@@ -97,9 +97,9 @@ def test_enabled_provider_autoplay_off_opens_guide_only(default_module, monkeypa
 
     assert providers_calls == []
     assert len(guide_calls) == 1
-    # Opens on the last-opened list with the Groups list showing, not All channels.
+    # Opens on the last-opened list with the Groups list focused, not All channels.
     assert guide_calls[0]['restore_last_list'] is True
-    assert guide_calls[0]['start_in_groups'] is True
+    assert 'start_in_groups' not in guide_calls[0]
 
 
 # -- issue #77: one running Kodimate script, so one Playback Session ---------

@@ -107,10 +107,10 @@ def _run_main(request=None):
                         conn=conn, snapshot=snapshot,
                         open_list_on_init=addon.getSettingBool('autoplay_overlay_list'),
                     )
-        # The last-opened list with the Groups list showing, not All channels
-        # (tens of thousands of rows with a large Provider).
+        # The last-opened list with the Groups list showing and focused, not
+        # All channels (tens of thousands of rows with a large Provider).
         GuideWindow.open(conn=conn, focus_channel_id=autoplay.last_channel_id(conn),
-                         restore_last_list=True, start_in_groups=True)
+                         restore_last_list=True)
     finally:
         conn.close()
 
