@@ -9,7 +9,7 @@ import os
 import sqlite3
 import time
 
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 
 _MAX_RETRIES = 3
 _RETRY_SLEEP_SECONDS = 0.1
@@ -136,6 +136,10 @@ _SCHEMA_STATEMENTS = [
     )""",
     "CREATE INDEX IF NOT EXISTS idx_programme_channel_end ON programme (xmltv_channel_id, end)",
     "CREATE INDEX IF NOT EXISTS idx_channel_provider_stale ON channel (provider_id, stale_since)",
+    # Added in v8: the Groups list looks up each Group's listable Channels
+    # with a correlated EXISTS on channel(group_id, stale_since); without
+    # this index that is a scan of every Channel per Group (issue #105).
+    "CREATE INDEX IF NOT EXISTS idx_channel_group_stale ON channel (group_id, stale_since)",
 ]
 
 
