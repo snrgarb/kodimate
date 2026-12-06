@@ -8,8 +8,9 @@ import xbmc
 import xbmcaddon
 import xbmcgui
 
-from .. import ipc, l10n, log, providers
+from .. import ipc, l10n, log, manage_groups, providers
 from .base import BaseWindow
+from .manage_groups import ManageGroupsWindow
 from .provider_form import ProviderFormWindow
 
 _POLL_JOIN_TIMEOUT_SECONDS = 2
@@ -17,6 +18,7 @@ _POLL_JOIN_TIMEOUT_SECONDS = 2
 LIST_ID = 200
 ADD_BUTTON_ID = 300
 REFRESH_ALL_BUTTON_ID = 301
+MANAGE_GROUPS_BUTTON_ID = 302
 
 _POLL_INTERVAL_SECONDS = 1
 _SERVICE_TIMEOUT_SECONDS = 10
@@ -98,6 +100,8 @@ class ProvidersWindow(BaseWindow):
             self._add_provider()
         elif control_id == REFRESH_ALL_BUTTON_ID:
             self._refresh_all()
+        elif control_id == MANAGE_GROUPS_BUTTON_ID:
+            self._manage_groups()
         elif control_id == LIST_ID:
             if self._move_provider_id is not None:
                 self._drop_move()
@@ -119,6 +123,8 @@ class ProvidersWindow(BaseWindow):
             self._poll_thread.join(_POLL_JOIN_TIMEOUT_SECONDS)
 
     def _render(self, order=None):
+        self.getControl(MANAGE_GROUPS_BUTTON_ID).setVisible(
+            providers.count_enabled(self.conn) > 0)
         rows = providers.list_providers(self.conn)
         if order is not None:
             by_id = {row['id']: row for row in rows}
@@ -195,6 +201,9 @@ class ProvidersWindow(BaseWindow):
     def _refresh_all(self):
         self._request_refresh('all')
 
+    def _manage_groups(self, provider_id=None):
+        ManageGroupsWindow.open(conn=self.conn, focus_provider_id=provider_id)
+
     def _request_refresh(self, ids_or_all):
         ipc.request_refresh(ids_or_all, ui=True)
         now = time.time()
@@ -216,6 +225,9 @@ class ProvidersWindow(BaseWindow):
         refreshing = set(ipc.refreshing_ids())
         options = []
         actions = []
+        if providers.count_enabled(self.conn):
+            options.append(self._addon.getLocalizedString(manage_groups.STR_GROUPS_MENU))
+            actions.append('groups')
         if str(provider_id) not in refreshing:
             options.append(self._addon.getLocalizedString(_STR_REFRESH_NOW))
             actions.append('refresh')
@@ -233,7 +245,9 @@ class ProvidersWindow(BaseWindow):
         if choice is None or choice < 0:
             return
         action = actions[choice]
-        if action == 'refresh':
+        if action == 'groups':
+            self._manage_groups(provider_id)
+        elif action == 'refresh':
             self._request_refresh([provider_id])
         elif action in ('enable', 'disable'):
             needs_refresh = providers.set_enabled(self.conn, provider_id, action == 'enable')
