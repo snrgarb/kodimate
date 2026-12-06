@@ -42,7 +42,13 @@ class _ChannelRow(dict):
     first read, not up front: computing it parses the Channel's stream URL,
     and a row with no Effective Catch-up Window (catchup_days null or 0)
     never needs it -- catchup.effective_window_days() returns None for it
-    whatever `url_supported` is (issue #103)."""
+    whatever `url_supported` is (issue #103).
+
+    Until it is read, 'catchup_supported' is absent from the mapping: not in
+    `'catchup_supported' in row`, row.keys()/items(), dict(row), `**row`, or
+    `==` against a row that has it. Readers must use row['catchup_supported']
+    or row.get('catchup_supported') (get() is overridden to call
+    __missing__)."""
 
     def __init__(self, values, raw_row=None):
         super(_ChannelRow, self).__init__(values)
@@ -51,8 +57,10 @@ class _ChannelRow(dict):
 
     def __missing__(self, key):
         if key == 'catchup_supported' and self._raw_row is not None:
-            raw_row, self._raw_row = self._raw_row, None
-            value = _catchup_supported(raw_row)
+            # Compute it before clearing _raw_row: a reader that finds no
+            # cached value must never see a row with nothing left to check.
+            value = _catchup_supported(self._raw_row)
+            self._raw_row = None
             self['catchup_supported'] = value
             return value
         raise KeyError(key)

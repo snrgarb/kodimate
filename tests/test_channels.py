@@ -232,7 +232,6 @@ def test_list_channels_checks_the_catchup_url_only_where_a_window_needs_it(
         conn.close()
 
 
-
 def test_stale_channel_excluded(tmp_path):
     conn = _conn(tmp_path)
     try:
