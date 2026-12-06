@@ -26,7 +26,7 @@ Same columns as `programme`. Created per EPG refresh, dropped by the swap and at
 
 ### channel
 
-`id` (PK), `provider_id` (FK), `channel_key`, `name`, `normalised_name`, `stream_url`, `logo_url`, `group_id` (FK), `provider_number` (nullable), `position`, `epg_channel_id` (nullable, resolved reference into the matched `epg_source`'s channel ids), `catchup_days` (nullable), `catchup_mode`, `catchup_source`, `catchup_correction_hours`, `headers_json` (from `#EXTVLCOPT`/`#KODIPROP`), `stale_since` (nullable), `last_seen_at`; UNIQUE(`provider_id`, `channel_key`).
+`id` (PK), `provider_id` (FK), `channel_key`, `name`, `normalised_name`, `stream_url`, `logo_url`, `group_id` (FK), `provider_number` (nullable), `position`, `epg_channel_id` (nullable, resolved reference into the matched `epg_source`'s channel ids), `catchup_days` (nullable), `catchup_mode`, `catchup_source`, `catchup_correction_hours`, `headers_json` (from `#EXTVLCOPT`/`#KODIPROP`), `stale_since` (nullable), `last_seen_at`; UNIQUE(`provider_id`, `channel_key`); indexes on (`provider_id`, `stale_since`) and, since schema v8, (`group_id`, `stale_since`) — the latter for the Groups list's per-Group `EXISTS` lookup of listable Channels, which would otherwise scan `channel` once per Group (issue #105).
 
 ### channel_override
 

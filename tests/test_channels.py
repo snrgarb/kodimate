@@ -819,3 +819,46 @@ def test_set_all_groups_hidden_toggles_all_then_only_one_provider(tmp_path):
         ]
     finally:
         conn.close()
+
+
+# -- Group lookups use the v8 index (issue #105) ----------------------------
+def _statement_plans(conn, call):
+    """Every EXPLAIN QUERY PLAN detail line for the SQL `call` runs."""
+    statements = []
+    conn.set_trace_callback(statements.append)
+    try:
+        call()
+    finally:
+        conn.set_trace_callback(None)
+    return [
+        row[3]
+        for sql in statements
+        for row in conn.execute("EXPLAIN QUERY PLAN " + sql)
+    ]
+
+
+def test_group_queries_search_channel_with_the_group_index(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        group = _group(conn, pid)
+        _channel(conn, pid, "a", group_id=group)
+        _channel(conn, pid, "b", group_id=group,
+                 stale_since="2026-01-01T00:00:00Z")
+
+        queries = [
+            ("list_groups", lambda: channels.list_groups(conn)),
+            ("list_groups include_hidden",
+             lambda: channels.list_groups(conn, include_hidden=True)),
+            ("list_channels group_id",
+             lambda: channels.list_channels(conn, group_id=group)),
+        ]
+        for name, call in queries:
+            plan = _statement_plans(conn, call)
+            assert any(
+                "SEARCH c USING" in line and "idx_channel_group_stale" in line
+                for line in plan
+            ), (name, plan)
+            assert not any("SCAN c" in line for line in plan), (name, plan)
+    finally:
+        conn.close()
