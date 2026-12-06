@@ -165,6 +165,47 @@ def _locked(method):
     return wrapper
 
 
+class _CachedControl(object):
+    """A pooled Kodi control behind a last-value cache (issue #106): each
+    setter reaches Kodi only when its value changes. On the owner's box one
+    Python->Kodi GUI call costs 1-2 ms, and a relayout re-sent the same
+    values for every visible cell. Unknown attributes forward to the real
+    control (isVisible, getLabel, ...), so the pool entries read like
+    controls everywhere else."""
+
+    def __init__(self, control, height=None):
+        self._control = control
+        # Heights are constants set by the constructor, so seeding one keeps
+        # the first relayout from re-sending it.
+        self._sent = {'setHeight': (height,)} if height is not None else {}
+
+    def _set(self, name, *values):
+        if self._sent.get(name) != values:
+            self._sent[name] = values
+            getattr(self._control, name)(*values)
+
+    def setVisible(self, visible):
+        self._set('setVisible', visible)
+
+    def setPosition(self, x, y):
+        self._set('setPosition', x, y)
+
+    def setWidth(self, width):
+        self._set('setWidth', width)
+
+    def setHeight(self, height):
+        self._set('setHeight', height)
+
+    def setColorDiffuse(self, color_diffuse):
+        self._set('setColorDiffuse', color_diffuse)
+
+    def setLabel(self, label):
+        self._set('setLabel', label)
+
+    def __getattr__(self, name):
+        return getattr(self._control, name)
+
+
 class GuideWindow(BaseWindow):
     xmlFile = 'script-kodimate-guide.xml'
     _tz = None  # override in tests/subclasses to fix the local zone
@@ -939,15 +980,21 @@ class GuideWindow(BaseWindow):
             row_progress = []
             for _col in range(_POOL_COLS):
                 image = xbmcgui.ControlImage(0, 0, 1, _ROW_HEIGHT - _CELL_GAP, self._tex_cell)
-                image.setColorDiffuse(_CELL_COLOR)
                 progress = xbmcgui.ControlImage(0, 0, 1, _PROGRESS_HEIGHT, self._tex_cell)
-                progress.setColorDiffuse(_PROGRESS_COLOR)
                 label = xbmcgui.ControlLabel(0, 0, 1, _TITLE_HEIGHT, '', font='font12')
                 desc_label = xbmcgui.ControlLabel(0, 0, 1, _TIME_HEIGHT, '', font='font10')
+                # addControls wants the real Kodi controls; the pools hold
+                # the caching wrappers.
                 added.append(image)
                 added.append(progress)
                 added.append(label)
                 added.append(desc_label)
+                image = _CachedControl(image, _ROW_HEIGHT - _CELL_GAP)
+                progress = _CachedControl(progress, _PROGRESS_HEIGHT)
+                label = _CachedControl(label, _TITLE_HEIGHT)
+                desc_label = _CachedControl(desc_label, _TIME_HEIGHT)
+                image.setColorDiffuse(_CELL_COLOR)
+                progress.setColorDiffuse(_PROGRESS_COLOR)
                 row_pool.append((image, label, desc_label))
                 row_progress.append(progress)
             self._pool.append(row_pool)
@@ -1197,19 +1244,12 @@ class GuideWindow(BaseWindow):
         return self.getControl(CHANNEL_LIST_ID).getSelectedPosition() - self._top_row
 
     def _relayout(self):
-        """Hide -> update -> show: rebuild every visible row's cells from
-        the pool so no frame exposes stale text. Always instant -- no
-        animation is attached (the native channel list at id 500 handles
-        its own scroll)."""
+        """Update in place: rebuild every visible row's cells from the pool
+        and then hide only the cells that dropped out, so a frame may
+        briefly show a mix of old and new cells instead of an empty grid.
+        Always instant -- no animation is attached (the native channel list
+        at id 500 handles its own scroll)."""
         with self._lock:
-            for row_pool, row_progress in zip(self._pool, self._progress_pool):
-                for image, label, desc_label in row_pool:
-                    image.setVisible(False)
-                    label.setVisible(False)
-                    desc_label.setVisible(False)
-                for progress in row_progress:
-                    progress.setVisible(False)
-
             selected = self.getControl(CHANNEL_LIST_ID).getSelectedPosition()
             self._top_row = guide.compute_top_row(self._top_row, selected, visible_rows=_VISIBLE_ROWS)
             focused_row = selected - self._top_row
@@ -1217,8 +1257,8 @@ class GuideWindow(BaseWindow):
 
             self._update_header()
             self._row_cells = []
-            to_show = []
-            to_show_progress = []
+            used = set()
+            used_progress = set()
 
             for row in range(_VISIBLE_ROWS):
                 channel_index = self._top_row + row
@@ -1258,26 +1298,28 @@ class GuideWindow(BaseWindow):
                         is_cursor = cell is cursor_cell
                         state = self._state_for_cell(cell, window_days, now)
                         image, label, desc_label = row_pool[col]
-                        cell_visible = self._set_cell((image, label, desc_label), cell, y, is_cursor, state)
-                        if cell_visible:
-                            to_show.append((image, label, desc_label))
+                        self._set_cell((image, label, desc_label), cell, y, is_cursor, state)
+                        used.add((row, col))
                         progress_image = row_progress[col]
                         # Coloured even while hidden: the now tick may show
                         # it later without a relayout.
                         progress_image.setColorDiffuse(_CURSOR_PROGRESS_COLOR if is_cursor else _PROGRESS_COLOR)
                         if cell['progress'] is not None:
-                            progress_visible = self._set_cell_progress(progress_image, cell, y)
-                            if cell_visible and progress_visible:
-                                to_show_progress.append(progress_image)
+                            self._set_cell_progress(progress_image, cell, y)
+                            used_progress.add((row, col))
                         cells.append(dict(cell, pool_index=col))
                 self._row_cells.append(cells)
 
-            for image, label, desc_label in to_show:
-                image.setVisible(True)
-                label.setVisible(True)
-                desc_label.setVisible(True)
-            for progress_image in to_show_progress:
-                progress_image.setVisible(True)
+            # Values are in place: show the used slots, hide the ones that
+            # dropped out. The cache makes the unchanged slots no-ops.
+            for row in range(_VISIBLE_ROWS):
+                for col in range(_POOL_COLS):
+                    image, label, desc_label = self._pool[row][col]
+                    visible = (row, col) in used
+                    image.setVisible(visible)
+                    label.setVisible(visible)
+                    desc_label.setVisible(visible)
+                    self._progress_pool[row][col].setVisible((row, col) in used_progress)
             self._update_now_line()
             self._update_strip()
 
@@ -1328,14 +1370,12 @@ class GuideWindow(BaseWindow):
         desc_label.setHeight(_TIME_HEIGHT)
         time_range = self._cell_secondary(cell)
         desc_label.setLabel(_colored(time_range, desc_color) if time_range else '')
-        return True
 
     def _set_cell_progress(self, progress_image, cell, y):
         width = max(1, int((cell['width'] - _CELL_GAP) * cell['progress']))
         x = cell['x'] + _GRID_X
         progress_image.setPosition(x, y + _ROW_HEIGHT - _CELL_GAP - _PROGRESS_HEIGHT)
         progress_image.setWidth(width)
-        return True
 
     # -- cursor --------------------------------------------------------
 
