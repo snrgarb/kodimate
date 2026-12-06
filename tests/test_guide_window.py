@@ -827,6 +827,322 @@ def test_pool_overflow_logs_warning(tmp_path):
         conn.close()
 
 
+# -- in-place relayout (issue #106) ----------------------------------------
+# The grid used to hide all 784 pooled controls, update them, then show the
+# ones it uses: on the owner's box that left the grid blank for 0.3-0.9 s
+# per scroll. These tests pin the new rule: values are updated in place and
+# only cells that drop out are hidden.
+
+_GRID_NOW = datetime(2026, 1, 5, 12, 20)
+
+
+def _two_programme_channels(conn, count, viewport_start):
+    """`count` channels, each with a 1 h programme then a 2 h one."""
+    pid = _provider(conn)
+    eid = _epg_source(conn, pid)
+    for i in range(count):
+        _channel(conn, pid, "c%d" % i, "Chan %d" % i, i, epg_channel_id="x%d" % i)
+        _programme(conn, eid, "x%d" % i, guide.format_iso(viewport_start),
+                   guide.format_iso(viewport_start + timedelta(hours=1)), "Show A%d" % i)
+        _programme(conn, eid, "x%d" % i, guide.format_iso(viewport_start + timedelta(hours=1)),
+                   guide.format_iso(viewport_start + timedelta(hours=3)), "Show B%d" % i)
+    return pid, eid
+
+
+def _real_control(control):
+    return getattr(control, '_control', control)
+
+
+def _grid_controls(window):
+    """The fake Kodi controls behind the pool wrappers."""
+    controls = []
+    for row_pool in window._pool:
+        for entry in row_pool:
+            controls.extend(entry)
+    for row_progress in window._progress_pool:
+        controls.extend(row_progress)
+    return [_real_control(control) for control in controls]
+
+
+def _reset_grid_calls(window):
+    for control in _grid_controls(window):
+        control._calls[:] = []
+
+
+def _grid_calls(window):
+    calls = []
+    for control in _grid_controls(window):
+        calls.extend(control._calls)
+    return calls
+
+
+def _used_slots(window):
+    return {(row, cell['pool_index'])
+            for row, cells in enumerate(window._row_cells) for cell in cells}
+
+
+def _used_progress_slots(window):
+    return {(row, cell['pool_index'])
+            for row, cells in enumerate(window._row_cells) for cell in cells
+            if cell['progress'] is not None}
+
+
+def _assert_only_dropped_cells_hidden(window, before_used, before_progress):
+    after_used = _used_slots(window)
+    after_progress = _used_progress_slots(window)
+    for row, col in after_used:
+        for control in window._pool[row][col]:
+            assert ('setVisible', False) not in _real_control(control)._calls
+            assert _real_control(control).isVisible()
+    for row, col in after_progress:
+        progress = _real_control(window._progress_pool[row][col])
+        assert ('setVisible', False) not in progress._calls
+        assert progress.isVisible()
+    hidden = [call for call in _grid_calls(window) if call == ('setVisible', False)]
+    dropped = 3 * len(before_used - after_used) + len(before_progress - after_progress)
+    assert len(hidden) <= dropped
+
+
+def _assert_grid_matches(window, expected_titles):
+    """Every used slot is visible with the layout's values and colours; no
+    unused slot is visible. Expected titles are hard-coded per scenario and
+    were cross-checked against the pre-#106 hide-update-show relayout."""
+    used = _used_slots(window)
+    cursor = None
+    focused_row = window.getControl(CHANNEL_LIST_ID).getSelectedPosition() - window._top_row
+    if window._zone == 'grid' and 0 <= focused_row < len(window._row_cells):
+        cells = window._row_cells[focused_row]
+        if cells:
+            cursor = guide.resolve_cursor(cells, window._cursor_time)
+    for row, titles in expected_titles.items():
+        assert [cell['title'] for cell in window._row_cells[row]] == titles
+    for (row, col) in used:
+        cell = window._row_cells[row][col]
+        image, label, desc = [_real_control(control) for control in window._pool[row][col]]
+        progress = _real_control(window._progress_pool[row][col])
+        assert image.isVisible() and label.isVisible() and desc.isVisible()
+        assert image.getX() == cell['x'] + win_guide._GRID_X
+        assert image.getY() == win_guide._GRID_Y + row * win_guide._ROW_HEIGHT
+        assert image.getWidth() == max(1, cell['width'] - win_guide._CELL_GAP)
+        assert image.getHeight() == win_guide._ROW_HEIGHT - win_guide._CELL_GAP
+        assert label.getX() == image.getX() + win_guide._CELL_TEXT_X
+        assert label.getWidth() == max(1, image.getWidth() - 2 * win_guide._CELL_TEXT_X)
+        assert progress.isVisible() == (cell['progress'] is not None)
+        assert image._color_diffuse == (
+            win_guide._CURSOR_CELL_COLOR if cell is cursor else win_guide._CELL_COLOR)
+        assert progress._color_diffuse == (
+            win_guide._CURSOR_PROGRESS_COLOR if cell is cursor else win_guide._PROGRESS_COLOR)
+        if cell is cursor:
+            assert label.getLabel().startswith('[COLOR %s]' % win_guide._CURSOR_TEXT_COLOR)
+    for row in range(win_guide._VISIBLE_ROWS):
+        for col in range(win_guide._POOL_COLS):
+            if (row, col) in used:
+                continue
+            image, label, desc = [_real_control(control) for control in window._pool[row][col]]
+            progress = _real_control(window._progress_pool[row][col])
+            assert not (image.isVisible() or label.isVisible() or desc.isVisible())
+            assert not progress.isVisible()
+
+
+def _expected_rows(window, first_channel):
+    return {row: ['Show A%d' % (first_channel + row), 'Show B%d' % (first_channel + row)]
+            for row in range(len(window._row_cells)) if window._row_cells[row]}
+
+
+def test_relayout_never_hides_a_cell_it_keeps_visible(tmp_path, monkeypatch):
+    monkeypatch.setattr(win_guide, 'datetime', _FakeDatetime)
+    _FakeDatetime._now = _GRID_NOW
+    conn = _conn(tmp_path)
+    try:
+        _two_programme_channels(conn, win_guide._VISIBLE_ROWS + 3, datetime(2026, 1, 5, 12, 0))
+        window = _window(conn)
+        _assert_grid_matches(window, _expected_rows(window, 0))
+        list_control = window.getControl(CHANNEL_LIST_ID)
+        visible = win_guide._VISIBLE_ROWS
+        list_control.selectItem(visible - 1)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_DOWN))
+
+        # One row down across the bottom edge scrolls the top row.
+        before_used = _used_slots(window)
+        before_progress = _used_progress_slots(window)
+        _reset_grid_calls(window)
+        list_control.selectItem(visible)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_DOWN))
+        assert window._top_row == 1
+        _assert_only_dropped_cells_hidden(window, before_used, before_progress)
+        _assert_grid_matches(window, _expected_rows(window, 1))
+
+        # Settle onto row 1 (top 1), then one row up shifts the top back to 0.
+        list_control.selectItem(1)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_DOWN))
+        assert window._top_row == 1
+        before_used = _used_slots(window)
+        before_progress = _used_progress_slots(window)
+        _reset_grid_calls(window)
+        list_control.selectItem(0)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_DOWN))
+        assert window._top_row == 0
+        _assert_only_dropped_cells_hidden(window, before_used, before_progress)
+        _assert_grid_matches(window, _expected_rows(window, 0))
+    finally:
+        conn.close()
+
+
+def test_grid_matches_the_old_layout_on_a_time_scroll(tmp_path, monkeypatch):
+    monkeypatch.setattr(win_guide, 'datetime', _FakeDatetime)
+    _FakeDatetime._now = _GRID_NOW
+    conn = _conn(tmp_path)
+    try:
+        _two_programme_channels(conn, win_guide._VISIBLE_ROWS + 3,
+                                datetime(2026, 1, 5, 12, 0))
+        window = _window(conn)
+        _reset_grid_calls(window)
+        window._zone = 'grid'
+        window._cursor_time = guide.viewport_end(window._viewport_start) - timedelta(minutes=1)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_RIGHT))
+        assert window._viewport_start == datetime(2026, 1, 5, 12, 30)
+        _assert_grid_matches(window, {
+            row: ['Show A%d' % row, 'Show B%d' % row, window._no_info_title]
+            for row in range(win_guide._VISIBLE_ROWS)})
+        # Old hide-update-show: 1120 forwarded calls for this one-slot scroll.
+        assert len(_grid_calls(window)) == 128
+    finally:
+        conn.close()
+
+
+def test_grid_matches_the_old_layout_on_filter_change_and_empty_filter(tmp_path, monkeypatch):
+    monkeypatch.setattr(win_guide, 'datetime', _FakeDatetime)
+    _FakeDatetime._now = _GRID_NOW
+    conn = _conn(tmp_path)
+    try:
+        viewport_start = datetime(2026, 1, 5, 12, 0)
+        pid1 = _provider(conn, "P1")
+        eid = _epg_source(conn, pid1)
+        _channel(conn, pid1, "a", "Alpha", 0, epg_channel_id="x1")
+        _programme(conn, eid, "x1", guide.format_iso(viewport_start),
+                   guide.format_iso(viewport_start + timedelta(hours=3)), "Alpha Show")
+        pid2 = _provider(conn, "P2")
+        _channel(conn, pid2, "b", "Beta", 0, epg_channel_id="x2")
+        eid2 = _epg_source(conn, pid2)
+        _programme(conn, eid2, "x2", guide.format_iso(viewport_start),
+                   guide.format_iso(viewport_start + timedelta(hours=3)), "Beta Show")
+        window = _window(conn)
+        window._apply_filter({'provider_id': pid2, 'group_id': None, 'favourites': False})
+        _assert_grid_matches(window, {0: ['Beta Show']})
+        window._apply_filter({'provider_id': None, 'group_id': None, 'favourites': True})
+        assert window._row_cells == [[] for _ in range(win_guide._VISIBLE_ROWS)]
+        _assert_grid_matches(window, {})
+    finally:
+        conn.close()
+
+
+def test_grid_matches_the_old_layout_with_the_pool_exhausted(tmp_path, monkeypatch):
+    monkeypatch.setattr(win_guide, 'datetime', _FakeDatetime)
+    _FakeDatetime._now = _GRID_NOW
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0, epg_channel_id="x1")
+        eid = _epg_source(conn, pid)
+        viewport_start = datetime(2026, 1, 5, 12, 0)
+        for i in range(win_guide._POOL_COLS + 2):
+            start = viewport_start + timedelta(minutes=6 * i)
+            _programme(conn, eid, "x1", guide.format_iso(start),
+                       guide.format_iso(start + timedelta(minutes=6)), "Show %d" % i)
+        window = _window(conn)
+        _assert_grid_matches(
+            window, {0: ['Show %d' % i for i in range(win_guide._POOL_COLS)]})
+    finally:
+        conn.close()
+
+
+def test_relayout_forwards_nothing_unchanged_and_only_labels_on_a_row_move(tmp_path, monkeypatch):
+    # Old: 1029 forwarded GUI calls even with nothing changed (784 of them
+    # setVisible(False)), and 1029 for the one-row scroll. New: 0 and 14 --
+    # the shifted rows' two programme titles; geometry, heights, colours and
+    # visibility are unchanged and stay cached.
+    monkeypatch.setattr(win_guide, 'datetime', _FakeDatetime)
+    _FakeDatetime._now = _GRID_NOW
+    conn = _conn(tmp_path)
+    try:
+        _two_programme_channels(conn, win_guide._VISIBLE_ROWS + 3, datetime(2026, 1, 5, 12, 0))
+        window = _window(conn)
+        _reset_grid_calls(window)
+        window._relayout()
+        assert _grid_calls(window) == []
+        list_control = window.getControl(CHANNEL_LIST_ID)
+        visible = win_guide._VISIBLE_ROWS
+        list_control.selectItem(visible - 1)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_DOWN))
+        _reset_grid_calls(window)
+        list_control.selectItem(visible)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_DOWN))
+        assert window._top_row == 1
+        calls = _grid_calls(window)
+        assert len(calls) == 2 * visible
+        assert {call[0] for call in calls} == {'setLabel'}
+    finally:
+        conn.close()
+
+
+def test_cursor_swap_and_now_tick_forward_only_changed_values(tmp_path, monkeypatch):
+    monkeypatch.setattr(win_guide, 'datetime', _FakeDatetime)
+    _FakeDatetime._now = _GRID_NOW
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        eid = _epg_source(conn, pid)
+        _channel(conn, pid, "a", "Alpha", 0, epg_channel_id="x1")
+        _channel(conn, pid, "b", "Beta", 1, epg_channel_id="x2")
+        viewport_start = datetime(2026, 1, 5, 12, 0)
+        for xmltv in ("x1", "x2"):
+            _programme(conn, eid, xmltv, guide.format_iso(viewport_start),
+                       guide.format_iso(viewport_start + timedelta(minutes=40)), "First")
+            _programme(conn, eid, xmltv, guide.format_iso(viewport_start + timedelta(minutes=40)),
+                       guide.format_iso(viewport_start + timedelta(hours=3)), "Second")
+        window = _window(conn)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_RIGHT))
+        assert window._zone == 'grid'
+        first_image = _real_control(window._pool[0][0][0])
+        second_image = _real_control(window._pool[0][1][0])
+
+        # Within a row: the old cell loses the highlight, the new one gains
+        # it. Four colours plus the two time-range labels; both titles keep
+        # the same white, so their setLabel is a cache hit.
+        _reset_grid_calls(window)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_RIGHT))
+        assert window._row_cells[0][0]['start'] < window._cursor_time
+        assert len(_grid_calls(window)) == 6
+        assert first_image._color_diffuse == win_guide._CELL_COLOR
+        assert second_image._color_diffuse == win_guide._CURSOR_CELL_COLOR
+        assert _real_control(window._progress_pool[0][0])._color_diffuse == \
+            win_guide._PROGRESS_COLOR
+        assert _real_control(window._progress_pool[0][1])._color_diffuse == \
+            win_guide._CURSOR_PROGRESS_COLOR
+
+        # Across rows: nothing stale in the row just left.
+        _reset_grid_calls(window)
+        window.getControl(CHANNEL_LIST_ID).selectItem(1)
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_DOWN))
+        assert len(_grid_calls(window)) == 6
+        assert second_image._color_diffuse == win_guide._CELL_COLOR
+        assert _real_control(window._pool[1][1][0])._color_diffuse == \
+            win_guide._CURSOR_CELL_COLOR
+
+        # The now tick moves the progress bar into the next programme's cell
+        # and forwards only the changed progress values.
+        past_progress = _real_control(window._progress_pool[0][0])
+        next_progress = _real_control(window._progress_pool[0][1])
+        assert past_progress.isVisible()
+        _FakeDatetime._now = datetime(2026, 1, 5, 13, 0)
+        window._refresh_now_marker()
+        assert past_progress.isVisible() is False
+        assert next_progress.isVisible() is True
+        assert 0 < next_progress.getWidth()
+    finally:
+        conn.close()
+
+
 def test_horizontal_viewport_jump_is_instant_and_clips_edge_cell(tmp_path):
     # User feedback: horizontal scrolling (Left/Right) must be instant, no
     # slide or fade animation. A programme starting before the new

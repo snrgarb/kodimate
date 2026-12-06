@@ -192,8 +192,15 @@ class BaseControl(object):
         self._height = height
         self._visible = True
         self._animations = []
+        # Every setter call, in order, so tests can count what the Guide
+        # actually forwards to Kodi (issue #106).
+        self._calls = []
+
+    def _log(self, name, *values):
+        self._calls.append((name,) + values)
 
     def setPosition(self, x, y):
+        self._log('setPosition', x, y)
         self._x = x
         self._y = y
 
@@ -204,18 +211,21 @@ class BaseControl(object):
         return self._y
 
     def setWidth(self, width):
+        self._log('setWidth', width)
         self._width = width
 
     def getWidth(self):
         return self._width
 
     def setHeight(self, height):
+        self._log('setHeight', height)
         self._height = height
 
     def getHeight(self):
         return self._height
 
     def setVisible(self, visible):
+        self._log('setVisible', visible)
         self._visible = visible
 
     def isVisible(self):
@@ -225,6 +235,7 @@ class BaseControl(object):
         self._animations = animations
 
     def setColorDiffuse(self, color_diffuse):
+        self._log('setColorDiffuse', color_diffuse)
         self._color_diffuse = color_diffuse
 
 
@@ -250,6 +261,7 @@ class ControlLabel(BaseControl):
 
     def setLabel(self, label='', font=None, textColor=None, disabledColor=None,
                  shadowColor=None, focusedColor=None, label2=''):
+        self._log('setLabel', label)
         self._label = label
         if textColor is not None:
             self._text_color = textColor
