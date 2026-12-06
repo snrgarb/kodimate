@@ -239,6 +239,9 @@ class GuideWindow(BaseWindow):
         # The Channel panel's channel rows are built on their first show
         # (issue #103): nothing to build yet.
         self._panel_channels_dirty = True
+        # The playing channel the panel's rows were built with, so a show
+        # after the playing channel changed re-marks it (issue #103).
+        self._panel_playing_key = None
         self._set_panel_mode(guide.PANEL_CHANNELS)
         self._rail_focus_id = RAIL_LIVETV_ID
 
@@ -942,18 +945,21 @@ class GuideWindow(BaseWindow):
             index = 0 if keep_index is None else max(0, min(keep_index, len(items) - 1))
             control.selectItem(index)
         self._panel_channels_dirty = False
+        self._panel_playing_key = playing_key
 
     def _refresh_channel_panel(self, keep_index=None):
         """_channel_rows changed: the panel's copies are stale, so rebuild
         them now if they are showing, else on the next show (issue #103)."""
         self._panel_channels_dirty = True
         if self._panel_mode == guide.PANEL_CHANNELS:
-            self._render_channel_panel(keep_index=keep_index)
+            self._ensure_channel_panel(keep_index=keep_index)
 
     def _ensure_channel_panel(self, keep_index=None):
-        """Build the panel's rows if they are stale (their first show, or
-        _channel_rows changed since), else just select `keep_index`."""
-        if self._panel_channels_dirty:
+        """Build the panel's rows if they are stale (their first show,
+        _channel_rows changed since, or the playing channel changed since
+        they were built), else just select `keep_index`."""
+        if self._panel_channels_dirty or \
+                autoplay.last_channel_key_pair(self.conn) != self._panel_playing_key:
             self._render_channel_panel(keep_index=keep_index)
             return
         control = self.getControl(PANEL_CHANNELS_ID)

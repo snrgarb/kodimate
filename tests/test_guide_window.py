@@ -5314,19 +5314,100 @@ def test_channel_panel_is_rebuilt_after_a_refresh_while_the_groups_list_shows(tm
         window = _main_guide(conn)
         assert window.getControl(win_guide.PANEL_CHANNELS_ID).size() == 0
 
+        # Build the panel first, so the rebuild below cannot lean on the
+        # dirty flag _first_init left set.
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))  # groups -> channel rows
+        assert _panel_labels(window, win_guide.PANEL_CHANNELS_ID) == ['Alpha']
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_RIGHT))  # panel -> column
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))  # column -> groups
+        assert window.getProperty('panel_mode') == 'groups'
+
         delta = _channel(conn, pid, "d", "Delta", 2)
         conn.execute("UPDATE channel SET group_id = ? WHERE id = ?", (news, delta))
         _bump_generation(9)
         _notify_refreshed(window)
 
-        # Still the Groups list: nothing built for the Channel panel.
+        # Still the Groups list: the Channel panel's old rows are left as is.
         assert window.getProperty('panel_mode') == 'groups'
-        assert window.getControl(win_guide.PANEL_CHANNELS_ID).size() == 0
+        assert _panel_labels(window, win_guide.PANEL_CHANNELS_ID) == ['Alpha']
 
         window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))  # groups -> channel rows
 
         assert _panel_labels(window, win_guide.PANEL_CHANNELS_ID) == \
             _column_labels(window) == ['Alpha', 'Delta']
+    finally:
+        conn.close()
+
+
+def test_channel_panel_is_rebuilt_after_a_filter_change_from_the_groups_list(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid, news, sport, ids = _grouped(conn)
+        window = _main_guide(conn)
+        assert _column_labels(window) == ['Alpha']
+
+        # Built for News first, so the rebuild cannot lean on _first_init's
+        # dirty flag.
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))  # groups -> channel rows
+        assert _panel_labels(window, win_guide.PANEL_CHANNELS_ID) == ['Alpha']
+
+        window.onClick(win_guide.PANEL_HEADER_ID)  # header -> Groups list
+        assert window.getProperty('panel_mode') == 'groups'
+        window.getControl(win_guide.PANEL_LIST_ID).selectItem(4)  # 'Sport'
+        window.onClick(win_guide.PANEL_LIST_ID)
+
+        assert window.getProperty('panel_mode') == 'channels'
+        assert _column_labels(window) == ['Beta', 'Gamma']
+        assert _panel_labels(window, win_guide.PANEL_CHANNELS_ID) == ['Beta', 'Gamma']
+    finally:
+        conn.close()
+
+
+def test_channel_panel_is_rebuilt_after_a_favourite_toggle_from_the_lazy_panel(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        _channel(conn, pid, "b", "Beta", 1)
+        channels.set_favourite(conn, pid, "a", True)
+        channels.set_favourite(conn, pid, "b", True)
+        window = GuideWindow('script-kodimate-guide.xml', '/addon', 'Main', '1080i',
+                             conn=conn, favourites=True, start_in_groups=True)
+        window.onInit()
+        assert window.getControl(win_guide.PANEL_CHANNELS_ID).size() == 0
+
+        # Built on the first show, so the toggle below cannot lean on
+        # _first_init's dirty flag.
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))  # groups -> channel rows
+        assert _panel_labels(window, win_guide.PANEL_CHANNELS_ID) == ['Alpha', 'Beta']
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_MOVE_RIGHT))  # panel -> column
+
+        window.onAction(xbmcgui.Action(win_guide._ACTION_LONG_PRESS_OK))
+
+        assert _column_labels(window) == ['Beta']
+        assert _panel_labels(window, win_guide.PANEL_CHANNELS_ID) == ['Beta']
+    finally:
+        conn.close()
+
+
+def test_channel_panel_marks_the_channel_playing_now_when_shown_again(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        _channel(conn, pid, "a", "Alpha", 0)
+        _channel(conn, pid, "b", "Beta", 1)
+        _channel(conn, pid, "c", "Gamma", 2)
+        autoplay.remember_last_channel(conn, pid, "a")  # Alpha is playing
+        window = _window(conn)
+        panel = window.getControl(win_guide.PANEL_CHANNELS_ID)
+        assert [item.getProperty('playing') for item in panel._items] == ['1', '0', '0']
+
+        autoplay.remember_last_channel(conn, pid, "c")  # Gamma plays now
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))  # column -> groups
+        assert window.getProperty('panel_mode') == 'groups'
+        window.onAction(xbmcgui.Action(xbmcgui.ACTION_NAV_BACK))  # groups -> channel rows
+
+        assert [item.getProperty('playing') for item in panel._items] == ['0', '0', '1']
     finally:
         conn.close()
 
@@ -5344,7 +5425,11 @@ def test_open_logs_the_live_tv_view_ready_line_with_the_channel_count(tmp_path):
         lines = [msg for msg, level in xbmc.log_calls
                  if level == xbmc.LOGINFO and 'Live TV view ready' in msg]
         assert len(lines) == 1
-        assert re.search(r'Live TV view ready in \d+ ms \(3 channels, \d+ list items\)', lines[0])
+        # 3 Channel column rows, 3 Channel panel rows and 3 Groups list rows
+        # (All channels, Favourites, the P1 header) for this open.
+        assert re.search(
+            r'Live TV view ready in \d+ ms \(3 channels, 9 list items\); timed from _first_init$',
+            lines[0])
     finally:
         conn.close()
 
