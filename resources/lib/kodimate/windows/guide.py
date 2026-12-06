@@ -815,9 +815,13 @@ class GuideWindow(BaseWindow):
     def _window_days_for_channel(self, channel_index):
         row = self._channel_row_at(channel_index)
         if row is not None:
+            days = row.get('catchup_days')
+            if not days:
+                # No Effective Catch-up Window whatever the URL says: don't
+                # read catchup_supported (issue #103).
+                return None
             return catchup.effective_window_days(
-                row.get('catchup_days'), None,
-                url_supported=row.get('catchup_supported', True),
+                days, None, url_supported=row.get('catchup_supported', True),
             )
         return None
 
