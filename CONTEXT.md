@@ -43,14 +43,18 @@ The state of a Channel absent from its Provider's latest Refresh. Stale Channels
 _Avoid_: deleted, orphaned
 
 **Override**:
-A user-made change to a Channel that survives Refresh: Channel Number, Hidden, Favourite, and Favourite order. Keyed by Channel Key. There is no custom name or logo.
+A user-made change that survives Refresh: a Channel's Channel Number, Hidden, Favourite and Favourite order, keyed by Channel Key; or a Group's Hidden (Hidden Group), keyed by (Provider, Group name). There is no custom name or logo.
 _Avoid_: customisation, user settings
 
 **Hidden**:
 An Override that excludes a Channel from list, Guide, and Zapping while keeping it configured.
 
+**Hidden Group**:
+An Override on a Group, keyed by (Provider, Group name), that keeps its Channels out of browsing: the Group's row is not listed in the Groups list (nor is a Provider header with no shown Groups), and its Channels are left out of All channels, the Guide, Zapping, Recent and the Catch-up browser's all-channels list. Favourites still lists them, and Play requests, Widgets and autoplay of the last-watched Channel still play them; the autoplay fallback skips them. It survives Refresh like a channel Override, and a Group the Provider adds on a later Refresh is shown.
+_Avoid_: category filter, group filter
+
 **Group**:
-A Provider-supplied category of Channels (M3U `group-title`, Xtream live category), identified by (Provider, name). Each Channel belongs to exactly one Group. An M3U `group-title` containing `;` uses only its first segment. A Group with no non-Stale Channels is not shown.
+A Provider-supplied category of Channels (M3U `group-title`, Xtream live category), identified by (Provider, name). Each Channel belongs to exactly one Group. An M3U `group-title` containing `;` uses only its first segment. A Group with no non-Stale Channels is not shown, and a Group may be a Hidden Group.
 _Avoid_: Category
 
 **Channel Number**:
@@ -192,5 +196,5 @@ Re-fetching a Provider's Channels and EPG.
 _Avoid_: Sync, reload
 
 **Generation**:
-A counter that advances each time a Refresh commits new Channels or Programmes. Screens re-render when the Generation they were drawn from is no longer current.
+A counter that advances each time a Refresh commits new Channels or Programmes, and when the Manage Groups screen saves Group visibility. Screens re-render when the Generation they were drawn from is no longer current.
 _Avoid_: version, revision, timestamp

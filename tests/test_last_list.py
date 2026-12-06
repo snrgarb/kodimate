@@ -110,3 +110,20 @@ def test_channel_group_of_a_channel(tmp_path):
     _two_groups(conn)
     assert last_list.channel_group(conn, 101) == {'provider_id': 1, 'group_id': 11, 'favourites': False}
     assert last_list.channel_group(conn, 999) is None
+
+
+def test_saved_hidden_group_is_treated_as_gone(tmp_path):
+    conn = _conn(tmp_path)
+    _two_groups(conn)
+    last_list.save(conn, {'provider_id': 1, 'group_id': 11, 'favourites': False})
+    channels.set_group_hidden(conn, 1, 'Sport', True)
+    assert last_list.load(conn) is None
+    assert last_list.initial(conn)['group_id'] == 10
+
+
+def test_channel_in_a_hidden_group_falls_back_to_all_channels(tmp_path):
+    conn = _conn(tmp_path)
+    _two_groups(conn)
+    channels.set_group_hidden(conn, 1, 'Sport', True)
+    assert last_list.channel_group(conn, 101) == last_list.ALL
+    assert last_list.channel_group(conn, 100)['group_id'] == 10
