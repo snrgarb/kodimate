@@ -6,6 +6,7 @@ playback (issue #28)."""
 import calendar
 import functools
 import threading
+import time
 import traceback
 from datetime import datetime, timedelta
 
@@ -218,6 +219,7 @@ class GuideWindow(BaseWindow):
             self.close()
 
     def _first_init(self):
+        started = time.monotonic()
         addon = xbmcaddon.Addon()
         addon_path = addon.getAddonInfo('path')
         self._no_info_title = addon.getLocalizedString(_STR_NO_INFO)
@@ -234,6 +236,12 @@ class GuideWindow(BaseWindow):
         self._zone = 'column'
         self._collapsed = set()
         self._panel_rows = []
+        # The Channel panel's channel rows are built on their first show
+        # (issue #103): nothing to build yet.
+        self._panel_channels_dirty = True
+        # The playing channel the panel's rows were built with, so a show
+        # after the playing channel changed re-marks it (issue #103).
+        self._panel_playing_key = None
         self._set_panel_mode(guide.PANEL_CHANNELS)
         self._rail_focus_id = RAIL_LIVETV_ID
 
@@ -263,9 +271,17 @@ class GuideWindow(BaseWindow):
             self.getControl(CHANNEL_LIST_ID).selectItem(index)
         self._top_row = guide.compute_top_row(0, index, visible_rows=_VISIBLE_ROWS)
         self._last_selected = index
-        self._update_filter_header()
-        self._render_panel()
-        self._render_channel_panel(keep_index=index)
+        # One query each, shared by the filter header and the Groups list
+        # (issue #103).
+        groups = channels.list_groups(self.conn)
+        provider_rows = providers.list_providers(self.conn)
+        self._update_filter_header(groups=groups, provider_rows=provider_rows)
+        self._render_panel(groups=groups, provider_rows=provider_rows)
+        if self.start_in_groups:
+            # The Groups list shows from now on: the Channel panel's rows
+            # wait for their first show (issue #103).
+            self._set_panel_mode(guide.PANEL_GROUPS)
+        self._refresh_channel_panel(keep_index=index)
         self._build_pool()
         self._load_programmes()
         # Created last (after the pool) so draw order -- which follows
@@ -274,7 +290,6 @@ class GuideWindow(BaseWindow):
         self._create_now_line()
         if self.start_in_groups:
             self._zone = 'panel'
-            self._set_panel_mode(guide.PANEL_GROUPS)
         self._relayout()
         self._apply_zone()
         self._watcher = ipc.GenerationWatcher(self._on_generation_change)
@@ -287,6 +302,15 @@ class GuideWindow(BaseWindow):
         # Below any Playback window opened over this view, which zaps on a
         # Play request instead (issue #91).
         self._request_token = self.request_router.add(('play', 'guide'), self._on_request)
+        # "List items" counts the rows in the three lists this open filled:
+        # the Channel column, the Channel panel and the Groups list.
+        items = sum(
+            self.getControl(control_id).size()
+            for control_id in (CHANNEL_LIST_ID, PANEL_CHANNELS_ID, PANEL_LIST_ID)
+        )
+        log.log("Kodimate: Live TV view ready in %d ms (%d channels, %d list items); "
+                "timed from _first_init"
+                % (int((time.monotonic() - started) * 1000), len(self._channel_rows), items))
 
     def _apply_zone(self):
         if self._zone == 'rail':
@@ -483,7 +507,7 @@ class GuideWindow(BaseWindow):
         # The panel's rows follow the column's channel, unless the panel has
         # focus: then the row the user is on stays selected.
         panel_index = self._channel_index_of(panel_key, new_index) if self._zone == 'panel' else new_index
-        self._render_channel_panel(keep_index=panel_index)
+        self._refresh_channel_panel(keep_index=panel_index)
 
     def _channel_index_of(self, key, fallback):
         """Index in _channel_rows of the (provider_id, channel_key) `key`,
@@ -800,7 +824,7 @@ class GuideWindow(BaseWindow):
             self._top_row = max(0, min(self._top_row, max_top))
             self._load_programmes()
             self._relayout()
-            self._render_channel_panel(keep_index=new_index)
+            self._refresh_channel_panel(keep_index=new_index)
         self._apply_zone()
 
     def _channel_row_at(self, index):
@@ -815,9 +839,13 @@ class GuideWindow(BaseWindow):
     def _window_days_for_channel(self, channel_index):
         row = self._channel_row_at(channel_index)
         if row is not None:
+            days = row.get('catchup_days')
+            if not days:
+                # No Effective Catch-up Window whatever the URL says: don't
+                # read catchup_supported (issue #103).
+                return None
             return catchup.effective_window_days(
-                row.get('catchup_days'), None,
-                url_supported=row.get('catchup_supported', True),
+                days, None, url_supported=row.get('catchup_supported', True),
             )
         return None
 
@@ -840,10 +868,14 @@ class GuideWindow(BaseWindow):
             provider_id=self._provider_id,
         )
 
-    def _update_filter_header(self):
+    def _update_filter_header(self, groups=None, provider_rows=None):
+        """`groups`/`provider_rows` are optional: _first_init passes the ones
+        it already fetched, every other caller queries them (issue #103)."""
         addon = xbmcaddon.Addon()
-        groups = channels.list_groups(self.conn)
-        provider_rows = providers.list_providers(self.conn)
+        if groups is None:
+            groups = channels.list_groups(self.conn)
+        if provider_rows is None:
+            provider_rows = providers.list_providers(self.conn)
         label = guide.filter_label(
             self._group_id, self._favourites, groups,
             addon.getLocalizedString(_STR_ALL_CHANNELS), addon.getLocalizedString(_STR_FAVOURITES),
@@ -858,10 +890,14 @@ class GuideWindow(BaseWindow):
             return self._panel_rows[position]
         return None
 
-    def _render_panel(self, keep_index=None):
+    def _render_panel(self, keep_index=None, groups=None, provider_rows=None):
+        """`groups`/`provider_rows` are optional: _first_init passes the ones
+        it already fetched, every other caller queries them (issue #103)."""
         addon = xbmcaddon.Addon()
-        provider_rows = providers.list_providers(self.conn)
-        groups = channels.list_groups(self.conn)
+        if provider_rows is None:
+            provider_rows = providers.list_providers(self.conn)
+        if groups is None:
+            groups = channels.list_groups(self.conn)
         self._panel_rows = guide.panel_rows(
             provider_rows, groups, self._collapsed,
             addon.getLocalizedString(_STR_ALL_CHANNELS), addon.getLocalizedString(_STR_FAVOURITES),
@@ -908,16 +944,37 @@ class GuideWindow(BaseWindow):
         if items:
             index = 0 if keep_index is None else max(0, min(keep_index, len(items) - 1))
             control.selectItem(index)
+        self._panel_channels_dirty = False
+        self._panel_playing_key = playing_key
+
+    def _refresh_channel_panel(self, keep_index=None):
+        """_channel_rows changed: the panel's copies are stale, so rebuild
+        them now if they are showing, else on the next show (issue #103)."""
+        self._panel_channels_dirty = True
+        if self._panel_mode == guide.PANEL_CHANNELS:
+            self._ensure_channel_panel(keep_index=keep_index)
+
+    def _ensure_channel_panel(self, keep_index=None):
+        """Build the panel's rows if they are stale (their first show,
+        _channel_rows changed since, or the playing channel changed since
+        they were built), else just select `keep_index`."""
+        if self._panel_channels_dirty or \
+                autoplay.last_channel_key_pair(self.conn) != self._panel_playing_key:
+            self._render_channel_panel(keep_index=keep_index)
+            return
+        control = self.getControl(PANEL_CHANNELS_ID)
+        if keep_index is not None and control.size():
+            control.selectItem(max(0, min(keep_index, control.size() - 1)))
 
     def _set_panel_mode(self, mode):
         self._panel_mode = mode
         self.setProperty('panel_mode', mode)
 
     def _show_channel_rows(self):
-        """Switch the panel to its channel rows with the Channel column's
-        selected channel selected. Caller holds _lock."""
+        """Switch the panel to its channel rows, built if stale, with the
+        Channel column's selected channel selected. Caller holds _lock."""
         self._set_panel_mode(guide.PANEL_CHANNELS)
-        self._render_channel_panel(keep_index=self.getControl(CHANNEL_LIST_ID).getSelectedPosition())
+        self._ensure_channel_panel(self.getControl(CHANNEL_LIST_ID).getSelectedPosition())
 
     def _open_groups_list(self):
         """Show the Groups list in the panel, the active filter's row
@@ -979,7 +1036,7 @@ class GuideWindow(BaseWindow):
             selected_panel = self.getControl(PANEL_LIST_ID).getSelectedPosition()
             self._render_panel(keep_index=selected_panel)
             self._set_panel_mode(guide.PANEL_CHANNELS)
-            self._render_channel_panel(keep_index=0)
+            self._refresh_channel_panel(keep_index=0)
             if zone is not None:
                 self._zone = zone
         self._apply_zone()
@@ -992,10 +1049,14 @@ class GuideWindow(BaseWindow):
         for index, row in enumerate(self._channel_rows):
             item = xbmcgui.ListItem(label=row['name'], offscreen=True)
             window_days = self._window_days_for_channel(index)
+            # Kept on the row so the Channel panel reuses it, not recomputes
+            # it (issue #103).
+            initials = guide.channel_initials(row['name'])
+            row['initials'] = initials
             item.setProperties({
                 'number': str(row['number']),
                 'logo': row.get('logo_url') or '',
-                'initials': guide.channel_initials(row['name']),
+                'initials': initials,
                 'catchup': '1' if window_days else '0',
                 'playing': '1' if (row['provider_id'], row['channel_key']) == playing_key else '0',
                 'favourite': '1' if row['favourite'] else '0',

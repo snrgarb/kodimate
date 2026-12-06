@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 
 import pytest
 
-from kodimate import db, guide
+from kodimate import catchup, db, guide, urls
 from kodimate.windows.catchup_browser import (
     CatchupBrowserWindow, CHANNEL_LIST_ID, PROGRAMME_LIST_ID,
     RAIL_LIVETV_ID, RAIL_CATCHUP_ID, RAIL_SETTINGS_ID, RAIL_FAVOURITES_ID, DESTINATION_FAVOURITES,
@@ -119,6 +119,45 @@ def test_opens_with_hint_row_when_no_channels_qualify(tmp_path):
         assert channel_control.size() == 1
         assert channel_control.getListItem(0).getProperty('hint') == '1'
         assert window.getControl(PROGRAMME_LIST_ID).size() == 0
+    finally:
+        conn.close()
+
+
+def test_qualifies_channels_from_the_same_catchup_supported_value(tmp_path):
+    """issue #103: list_channels no longer parses the URL of a Channel with
+    no Catch-up Window, so the browser's channel list must still hold exactly
+    the same Channels, with the same window days."""
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        cases = {
+            # key: (catchup_days, catchup_mode, stream_url)
+            'a': (None, 'default', 'https://xc.example/live/u/p/1.ts'),
+            'b': (0, 'default', 'https://xc.example/live/u/p/1.ts'),
+            'c': (None, 'xc', 'https://xc.example/live/u/p/1.ts'),
+            'd': (7, 'default', 'https://xc.example/live/u/p/1.ts'),
+            'e': (7, 'default', 'http://host/live.m3u8'),
+            'f': (None, 'append', 'http://host/live.m3u8'),
+        }
+        for position, (key, (days, mode, stream_url)) in enumerate(cases.items()):
+            conn.execute(
+                "INSERT INTO channel (provider_id, channel_key, name, normalised_name, "
+                "stream_url, position, catchup_days, catchup_mode) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                (pid, key, 'Chan ' + key, 'chan ' + key, stream_url, position, days, mode),
+            )
+        window = _window(conn)
+        listed = {row['channel_key']: row for row in window._channel_rows}
+        for key, (days, mode, stream_url) in cases.items():
+            expected = catchup.effective_window_days(
+                days, None,
+                url_supported=urls.m3u_catchup_supported(
+                    {'stream_url': stream_url, 'catchup_mode': mode}),
+            )
+            if expected:
+                assert listed[key]['window_days'] == expected
+            else:
+                assert key not in listed
     finally:
         conn.close()
 

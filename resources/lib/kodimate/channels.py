@@ -29,6 +29,50 @@ def list_groups(conn):
     return [{'id': row[0], 'provider_id': row[1], 'name': row[2]} for row in rows]
 
 
+def _catchup_supported(row):
+    """Whether the M3U Channel in raw list_channels() `row` can produce a
+    Catch-up URL. Non-M3U Providers always can."""
+    return True if row[9] != 'm3u' else urls.m3u_catchup_supported(
+        {'stream_url': row[10], 'catchup_mode': row[11], 'catchup_source': row[12]}
+    )
+
+
+class _ChannelRow(dict):
+    """A list_channels() row whose 'catchup_supported' is filled in on the
+    first read, not up front: computing it parses the Channel's stream URL,
+    and a row with no Effective Catch-up Window (catchup_days null or 0)
+    never needs it -- catchup.effective_window_days() returns None for it
+    whatever `url_supported` is (issue #103).
+
+    Until it is read, 'catchup_supported' is absent from the mapping: not in
+    `'catchup_supported' in row`, row.keys()/items(), dict(row), `**row`, or
+    `==` against a row that has it. Readers must use row['catchup_supported']
+    or row.get('catchup_supported') (get() is overridden to call
+    __missing__)."""
+
+    def __init__(self, values, raw_row=None):
+        super(_ChannelRow, self).__init__(values)
+        # The raw sqlite row, still to be checked; None once it is known.
+        self._raw_row = raw_row
+
+    def __missing__(self, key):
+        if key == 'catchup_supported' and self._raw_row is not None:
+            # Compute it before clearing _raw_row: a reader that finds no
+            # cached value must never see a row with nothing left to check.
+            value = _catchup_supported(self._raw_row)
+            self._raw_row = None
+            self['catchup_supported'] = value
+            return value
+        raise KeyError(key)
+
+    def get(self, key, default=None):
+        # dict.get() does not call __missing__; every reader uses .get().
+        try:
+            return self[key]
+        except KeyError:
+            return default
+
+
 def list_channels(conn, group_id=None, favourites=False, show_hidden=False, provider_id=None):
     """Listable channels, each including 'epg_channel_id' (used by the
     Guide window to look up programmes via list_programmes())."""
@@ -61,8 +105,9 @@ def list_channels(conn, group_id=None, favourites=False, show_hidden=False, prov
         + " ORDER BY " + order_by
     )
     rows = conn.execute(sql, params).fetchall()
-    return [
-        {
+    result = []
+    for row in rows:
+        values = {
             'id': row[0],
             'provider_id': row[1],
             'channel_key': row[2],
@@ -72,15 +117,16 @@ def list_channels(conn, group_id=None, favourites=False, show_hidden=False, prov
             'hidden': bool(row[6]),
             'epg_channel_id': row[7],
             'catchup_days': row[8],
-            'catchup_supported': (
-                True if row[9] != 'm3u' else urls.m3u_catchup_supported(
-                    {'stream_url': row[10], 'catchup_mode': row[11], 'catchup_source': row[12]}
-                )
-            ),
             'favourite': bool(row[13]),
         }
-        for row in rows
-    ]
+        if row[9] != 'm3u' or row[8]:
+            values['catchup_supported'] = _catchup_supported(row)
+            result.append(_ChannelRow(values))
+        else:
+            # No Catch-up Window: leave the URL check to a reader that asks
+            # (see _ChannelRow).
+            result.append(_ChannelRow(values, row))
+    return result
 
 
 def available_channel_key(conn, channel_id):

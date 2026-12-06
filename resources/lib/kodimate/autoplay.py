@@ -59,10 +59,16 @@ def resolve_autoplay_channel(conn):
         if listable is not None:
             return provider_id, channel_key
 
-    rows = channels.list_channels(conn)
-    if not rows:
+    # The first row channels.list_channels() would return, without listing
+    # every Channel (a Provider can have tens of thousands; issue #103).
+    first = conn.execute(
+        "SELECT c.provider_id, c.channel_key" + channels._BASE_JOIN
+        + " AND COALESCE(o.hidden, 0) = 0"
+        + " ORDER BY p.sort_order, p.id, c.position, c.id LIMIT 1"
+    ).fetchone()
+    if first is None:
         return None
-    return rows[0]['provider_id'], rows[0]['channel_key']
+    return first[0], first[1]
 
 
 def last_channel_id(conn):

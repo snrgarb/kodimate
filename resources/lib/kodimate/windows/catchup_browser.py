@@ -293,8 +293,13 @@ class CatchupBrowserWindow(BaseWindow):
 
         result = []
         for row in ordered:
+            days = row.get('catchup_days')
+            if not days:
+                # No Effective Catch-up Window whatever the URL says: don't
+                # read catchup_supported (issue #103).
+                continue
             window_days = catchup.effective_window_days(
-                row.get('catchup_days'), None, url_supported=row.get('catchup_supported', True),
+                days, None, url_supported=row.get('catchup_supported', True),
             )
             if window_days:
                 row = dict(row)

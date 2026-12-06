@@ -384,13 +384,16 @@ def channel_panel_rows(channel_rows, playing_key):
     """Rows for the Channel panel's channel rows (issue #88): one dict per
     Channel column row, in the same order, with {'id','number','name',
     'logo','playing','initials'}. `playing_key` is the (provider_id,
-    channel_key) pair of the playing channel, or None."""
+    channel_key) pair of the playing channel, or None.
+
+    A Channel column row already carrying 'initials' (the Guide window puts
+    it there once per row) shares it with the panel (issue #103)."""
     return [
         {
             'id': row['id'], 'number': row['number'], 'name': row['name'],
             'logo': row.get('logo_url') or '',
             'playing': (row['provider_id'], row['channel_key']) == playing_key,
-            'initials': channel_initials(row['name']),
+            'initials': row['initials'] if 'initials' in row else channel_initials(row['name']),
         }
         for row in channel_rows
     ]

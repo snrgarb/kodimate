@@ -1,5 +1,7 @@
 # -*- coding: utf-8 -*-
-from kodimate import autoplay, db
+import pytest
+
+from kodimate import autoplay, channels, db
 
 
 def _conn(tmp_path):
@@ -151,3 +153,48 @@ def test_last_channel_id_none_when_nothing_listable(tmp_path):
     _channel(conn, pid, "a", position=0, stale_since="2024-01-01T00:00:00Z")
 
     assert autoplay.last_channel_id(conn) is None
+
+
+# -- fallback is the first row list_channels() returns (issue #103, GO-01) --
+
+@pytest.mark.parametrize('case, expected', (
+    ('nothing_remembered', 'a'),
+    ('stale_first', 'b'),
+    ('hidden_first', 'b'),
+    ('disabled_first_provider', 'b'),
+    ('two_providers_sort_order', 'b'),
+))
+def test_autoplay_fallback_is_the_first_listed_channel(tmp_path, case, expected):
+    conn = _conn(tmp_path)
+    try:
+        if case == 'nothing_remembered':
+            pid = _provider(conn)
+            _channel(conn, pid, "a", position=0)
+            _channel(conn, pid, "b", position=1)
+        elif case == 'stale_first':
+            pid = _provider(conn)
+            _channel(conn, pid, "a", position=0, stale_since="2024-01-01T00:00:00Z")
+            _channel(conn, pid, "b", position=1)
+        elif case == 'hidden_first':
+            pid = _provider(conn)
+            _channel(conn, pid, "a", position=0)
+            _channel(conn, pid, "b", position=1)
+            _override(conn, pid, "a", hidden=1)
+        elif case == 'disabled_first_provider':
+            disabled = _provider(conn, name="P0", enabled=0, sort_order=0)
+            pid = _provider(conn, name="P1", sort_order=1)
+            _channel(conn, disabled, "a", position=0)
+            _channel(conn, pid, "b", position=0)
+        elif case == 'two_providers_sort_order':
+            late = _provider(conn, name="P9", sort_order=9)
+            pid = _provider(conn, name="P1", sort_order=1)
+            _channel(conn, late, "a", position=0)
+            _channel(conn, pid, "b", position=0)
+
+        first = channels.list_channels(conn)[0]
+        assert first['channel_key'] == expected
+        assert autoplay.resolve_autoplay_channel(conn) == (
+            first['provider_id'], first['channel_key'],
+        )
+    finally:
+        conn.close()
