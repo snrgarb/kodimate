@@ -1,7 +1,7 @@
 import xbmcaddon
 import xbmcgui
 
-from kodimate import db, providers
+from kodimate import db, manage_groups, providers
 from kodimate.windows import providers as providers_window
 from kodimate.windows.providers import ProvidersWindow, LIST_ID, ADD_BUTTON_ID
 
@@ -56,6 +56,7 @@ def test_context_menu_offers_options_in_order(tmp_path, monkeypatch):
 
         addon = xbmcaddon.Addon()
         assert seen['options'] == [
+            addon.getLocalizedString(manage_groups.STR_GROUPS_MENU),
             addon.getLocalizedString(providers_window._STR_REFRESH_NOW),
             addon.getLocalizedString(providers_window._STR_DISABLE),
             addon.getLocalizedString(providers_window._STR_MOVE),

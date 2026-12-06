@@ -76,6 +76,10 @@ _Avoid_: Groups panel, channel list, channel rows
 The list of filters in the Channel panel: All channels, Favourites, and each enabled Provider's Groups under collapsible Provider headers, the active filter's row carrying the blue accent. Opened by Left from the Channel column, by Right from the Icon rail, or by Back from the Channel column or the grid, with focus in it on the active filter's row. OK or Right on a filter row applies that filter to the Guide (Channel column, grid, Programme detail strip and the active marker) and moves focus to the Channel column's first row; OK on a Provider header toggles its collapse; Right on a Provider header moves to the Channel column without changing the filter; Back closes the view.
 _Avoid_: Groups picker, Groups drawer, Groups panel
 
+**Manage Groups screen**:
+Opened from the Providers screen's "Manage Groups" button or a Provider's "Groups…" context item, it is one list covering every enabled Provider: Show all, Hide all, then each Provider's header ("N of M shown", "all shown" or "none shown") and its Groups with a tick and channel count. OK toggles the focused Group, a Provider's header (hides all of its Groups if any are shown, else shows them all), Show all or Hide all; changes save immediately and Back closes. When anything changed it advances the Generation so an open Live TV view re-renders. It is not offered when no Provider is enabled.
+_Avoid_: group filter screen, category manager
+
 **Guide**:
 The EPG grid inside the Live TV view, showing Channels down the side against a scrolling timeline of Programmes.
 _Avoid_: EPG grid, TV guide

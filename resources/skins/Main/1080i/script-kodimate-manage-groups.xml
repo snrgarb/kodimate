@@ -1,0 +1,234 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<window>
+    <defaultcontrol always="true">200</defaultcontrol>
+    <coordinates>
+        <system>1</system>
+        <posx>0</posx>
+        <posy>0</posy>
+    </coordinates>
+    <backgroundcolor>ff101010</backgroundcolor>
+    <controls>
+        <control type="label" id="100">
+            <posx>80</posx>
+            <posy>40</posy>
+            <width>1760</width>
+            <height>60</height>
+            <label>$ADDON[script.kodimate 32158]</label>
+        </control>
+        <control type="list" id="200">
+            <posx>80</posx>
+            <posy>120</posy>
+            <width>1760</width>
+            <height>800</height>
+            <onup>200</onup>
+            <ondown>200</ondown>
+            <onleft>200</onleft>
+            <onright>200</onright>
+            <onback>9000</onback>
+            <itemlayout height="70" width="1760">
+                <control type="image">
+                    <posx>0</posx>
+                    <posy>0</posy>
+                    <width>1760</width>
+                    <height>68</height>
+                    <texture>white.png</texture>
+                    <colordiffuse>ff202020</colordiffuse>
+                </control>
+                <control type="label">
+                    <posx>30</posx>
+                    <posy>0</posy>
+                    <width>1000</width>
+                    <height>68</height>
+                    <textcolor>ffcccccc</textcolor>
+                    <label>$INFO[ListItem.Label]</label>
+                    <visible>String.IsEqual(ListItem.Property(kind),show_all)</visible>
+                </control>
+                <control type="label">
+                    <posx>30</posx>
+                    <posy>0</posy>
+                    <width>1000</width>
+                    <height>68</height>
+                    <textcolor>ffcccccc</textcolor>
+                    <label>$INFO[ListItem.Label]</label>
+                    <visible>String.IsEqual(ListItem.Property(kind),hide_all)</visible>
+                </control>
+                <control type="label">
+                    <posx>20</posx>
+                    <posy>0</posy>
+                    <width>40</width>
+                    <height>68</height>
+                    <textcolor>ff808080</textcolor>
+                    <label>▾</label>
+                    <visible>String.IsEqual(ListItem.Property(kind),provider)</visible>
+                </control>
+                <control type="label">
+                    <posx>60</posx>
+                    <posy>0</posy>
+                    <width>1200</width>
+                    <height>68</height>
+                    <textcolor>ffdddddd</textcolor>
+                    <label>$INFO[ListItem.Label]</label>
+                    <visible>String.IsEqual(ListItem.Property(kind),provider)</visible>
+                </control>
+                <control type="label">
+                    <posx>1300</posx>
+                    <posy>0</posy>
+                    <width>420</width>
+                    <height>68</height>
+                    <align>right</align>
+                    <textcolor>ff808080</textcolor>
+                    <label>$INFO[ListItem.Property(detail)]</label>
+                    <visible>String.IsEqual(ListItem.Property(kind),provider)</visible>
+                </control>
+                <control type="label">
+                    <posx>40</posx>
+                    <posy>0</posy>
+                    <width>40</width>
+                    <height>68</height>
+                    <textcolor>ffcccccc</textcolor>
+                    <label>[x]</label>
+                    <visible>String.IsEqual(ListItem.Property(kind),group) + String.IsEqual(ListItem.Property(checked),1)</visible>
+                </control>
+                <control type="label">
+                    <posx>40</posx>
+                    <posy>0</posy>
+                    <width>40</width>
+                    <height>68</height>
+                    <textcolor>ff606060</textcolor>
+                    <label>[ ]</label>
+                    <visible>String.IsEqual(ListItem.Property(kind),group) + String.IsEqual(ListItem.Property(checked),0)</visible>
+                </control>
+                <control type="label">
+                    <posx>100</posx>
+                    <posy>0</posy>
+                    <width>1300</width>
+                    <height>68</height>
+                    <textcolor>ffcccccc</textcolor>
+                    <label>$INFO[ListItem.Label]</label>
+                    <visible>String.IsEqual(ListItem.Property(kind),group)</visible>
+                </control>
+                <control type="label">
+                    <posx>1450</posx>
+                    <posy>0</posy>
+                    <width>260</width>
+                    <height>68</height>
+                    <align>right</align>
+                    <textcolor>ff808080</textcolor>
+                    <label>$INFO[ListItem.Property(count)]</label>
+                    <visible>String.IsEqual(ListItem.Property(kind),group)</visible>
+                </control>
+            </itemlayout>
+            <focusedlayout height="70" width="1760">
+                <control type="image">
+                    <posx>0</posx>
+                    <posy>0</posy>
+                    <width>1760</width>
+                    <height>68</height>
+                    <texture>white.png</texture>
+                    <colordiffuse>ff3a6ea5</colordiffuse>
+                    <visible>Control.HasFocus(200)</visible>
+                </control>
+                <control type="image">
+                    <posx>0</posx>
+                    <posy>0</posy>
+                    <width>1760</width>
+                    <height>68</height>
+                    <texture>white.png</texture>
+                    <colordiffuse>ff2c3e50</colordiffuse>
+                    <visible>!Control.HasFocus(200)</visible>
+                </control>
+                <control type="label">
+                    <posx>30</posx>
+                    <posy>0</posy>
+                    <width>1000</width>
+                    <height>68</height>
+                    <textcolor>ffffffff</textcolor>
+                    <label>$INFO[ListItem.Label]</label>
+                    <visible>String.IsEqual(ListItem.Property(kind),show_all)</visible>
+                </control>
+                <control type="label">
+                    <posx>30</posx>
+                    <posy>0</posy>
+                    <width>1000</width>
+                    <height>68</height>
+                    <textcolor>ffffffff</textcolor>
+                    <label>$INFO[ListItem.Label]</label>
+                    <visible>String.IsEqual(ListItem.Property(kind),hide_all)</visible>
+                </control>
+                <control type="label">
+                    <posx>20</posx>
+                    <posy>0</posy>
+                    <width>40</width>
+                    <height>68</height>
+                    <textcolor>ffcccccc</textcolor>
+                    <label>▾</label>
+                    <visible>String.IsEqual(ListItem.Property(kind),provider)</visible>
+                </control>
+                <control type="label">
+                    <posx>60</posx>
+                    <posy>0</posy>
+                    <width>1200</width>
+                    <height>68</height>
+                    <textcolor>ffffffff</textcolor>
+                    <label>$INFO[ListItem.Label]</label>
+                    <visible>String.IsEqual(ListItem.Property(kind),provider)</visible>
+                </control>
+                <control type="label">
+                    <posx>1300</posx>
+                    <posy>0</posy>
+                    <width>420</width>
+                    <height>68</height>
+                    <align>right</align>
+                    <textcolor>ffe0e0e0</textcolor>
+                    <label>$INFO[ListItem.Property(detail)]</label>
+                    <visible>String.IsEqual(ListItem.Property(kind),provider)</visible>
+                </control>
+                <control type="label">
+                    <posx>40</posx>
+                    <posy>0</posy>
+                    <width>40</width>
+                    <height>68</height>
+                    <textcolor>ffffffff</textcolor>
+                    <label>[x]</label>
+                    <visible>String.IsEqual(ListItem.Property(kind),group) + String.IsEqual(ListItem.Property(checked),1)</visible>
+                </control>
+                <control type="label">
+                    <posx>40</posx>
+                    <posy>0</posy>
+                    <width>40</width>
+                    <height>68</height>
+                    <textcolor>ff909090</textcolor>
+                    <label>[ ]</label>
+                    <visible>String.IsEqual(ListItem.Property(kind),group) + String.IsEqual(ListItem.Property(checked),0)</visible>
+                </control>
+                <control type="label">
+                    <posx>100</posx>
+                    <posy>0</posy>
+                    <width>1300</width>
+                    <height>68</height>
+                    <textcolor>ffffffff</textcolor>
+                    <label>$INFO[ListItem.Label]</label>
+                    <visible>String.IsEqual(ListItem.Property(kind),group)</visible>
+                </control>
+                <control type="label">
+                    <posx>1450</posx>
+                    <posy>0</posy>
+                    <width>260</width>
+                    <height>68</height>
+                    <align>right</align>
+                    <textcolor>ffcccccc</textcolor>
+                    <label>$INFO[ListItem.Property(count)]</label>
+                    <visible>String.IsEqual(ListItem.Property(kind),group)</visible>
+                </control>
+            </focusedlayout>
+        </control>
+        <control type="label" id="101">
+            <posx>80</posx>
+            <posy>980</posy>
+            <width>1760</width>
+            <height>60</height>
+            <textcolor>ff909090</textcolor>
+            <label>OK $ADDON[script.kodimate 32165] · Back $ADDON[script.kodimate 32099]</label>
+        </control>
+    </controls>
+</window>

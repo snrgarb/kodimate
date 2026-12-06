@@ -611,3 +611,35 @@ msgstr ""
 msgctxt "#32157"
 msgid "Open Kodimate"
 msgstr ""
+
+msgctxt "#32158"
+msgid "Manage Groups"
+msgstr ""
+
+msgctxt "#32159"
+msgid "Groups…"
+msgstr ""
+
+msgctxt "#32160"
+msgid "Show all"
+msgstr ""
+
+msgctxt "#32161"
+msgid "Hide all"
+msgstr ""
+
+msgctxt "#32162"
+msgid "%d of %d shown"
+msgstr ""
+
+msgctxt "#32163"
+msgid "all shown"
+msgstr ""
+
+msgctxt "#32164"
+msgid "none shown"
+msgstr ""
+
+msgctxt "#32165"
+msgid "Show/Hide"
+msgstr ""
