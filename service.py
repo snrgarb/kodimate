@@ -1,4 +1,3 @@
-import json
 import os
 import sys
 import time
@@ -11,7 +10,7 @@ import xbmcaddon
 import xbmcgui
 import xbmcvfs
 
-from kodimate import db, log, refresh, widget_token
+from kodimate import db, ipc, log, refresh, widget_token
 
 _PROP_PREFIX = 'script.kodimate.'
 
@@ -30,12 +29,7 @@ class _WindowProps(object):
 
 
 def _notify_builtin(generation, provider_ids):
-    payload = json.dumps({
-        "generation": generation,
-        "providers": [int(i) for i in provider_ids],
-    })
-    escaped = payload.replace('\\', '\\\\').replace('"', '\\"')
-    return 'NotifyAll(script.kodimate,refreshed,"{0}")'.format(escaped)
+    return ipc.refreshed_builtin(generation, provider_ids)
 
 
 def _notify(generation, provider_ids):

@@ -5026,3 +5026,91 @@ def test_open_fetches_groups_and_providers_once(tmp_path, monkeypatch):
     finally:
         conn.close()
 
+
+
+# -- Hidden Group (CONTEXT.md, issue #105) ---------------------------------
+def test_advancing_generation_after_hiding_the_active_group_falls_back_to_all(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn)
+        gid = conn.execute(
+            "INSERT INTO channel_group (provider_id, name, sort_order) VALUES (?, 'Sports', 0)",
+            (pid,),
+        ).lastrowid
+        cid = _channel(conn, pid, "a", "Alpha", 0)
+        conn.execute("UPDATE channel SET group_id = ? WHERE id = ?", (gid, cid))
+        window = GuideWindow('script-kodimate-guide.xml', '/addon', 'Main', '1080i',
+                              conn=conn, group_id=gid)
+        window.onInit()
+        assert [row['name'] for row in window._channel_rows] == ['Alpha']
+
+        channels.set_group_hidden(conn, pid, "Sports", True)
+        del xbmc.executebuiltin_calls[:]
+        assert ipc.advance_generation(window=xbmcgui.Window(10000)) == 1
+        assert xbmcgui.Window(10000).getProperty('script.kodimate.db_generation') == '1'
+        assert xbmc.executebuiltin_calls[-1].startswith('NotifyAll(script.kodimate,refreshed,')
+        _notify_refreshed(window)
+
+        assert window._group_id is None
+        assert window._favourites is False
+        assert window._provider_id is None
+        assert window._channel_rows == []
+        assert _panel_labels(window, win_guide.PANEL_LIST_ID) == ['String 32038', 'String 32039']
+    finally:
+        conn.close()
+
+
+def test_hide_all_groups_then_open_shows_all_channels_and_favourites_only(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn, name="P1")
+        gid = conn.execute(
+            "INSERT INTO channel_group (provider_id, name, sort_order) VALUES (?, 'Sports', 0)",
+            (pid,),
+        ).lastrowid
+        cid = _channel(conn, pid, "a", "Alpha", 0)
+        conn.execute("UPDATE channel SET group_id = ? WHERE id = ?", (gid, cid))
+        channels.set_all_groups_hidden(conn, True)
+
+        window = _window(conn)
+
+        assert _panel_labels(window, win_guide.PANEL_LIST_ID) == ['String 32038', 'String 32039']
+        assert window._channel_rows == []
+        assert window.getControl(CHANNEL_LIST_ID).size() == 0
+        for action_id in (xbmcgui.ACTION_MOVE_LEFT, xbmcgui.ACTION_MOVE_RIGHT,
+                          xbmcgui.ACTION_MOVE_UP, xbmcgui.ACTION_MOVE_DOWN):
+            window.onAction(xbmcgui.Action(action_id))
+        assert window._channel_rows == []
+    finally:
+        conn.close()
+
+
+def test_open_focused_on_a_channel_in_a_hidden_group_shows_all_channels(tmp_path):
+    conn = _conn(tmp_path)
+    try:
+        pid = _provider(conn, name="P1")
+        sports = conn.execute(
+            "INSERT INTO channel_group (provider_id, name, sort_order) VALUES (?, 'Sports', 0)",
+            (pid,),
+        ).lastrowid
+        news = conn.execute(
+            "INSERT INTO channel_group (provider_id, name, sort_order) VALUES (?, 'News', 1)",
+            (pid,),
+        ).lastrowid
+        alpha = _channel(conn, pid, "a", "Alpha", 0)
+        beta = _channel(conn, pid, "b", "Beta", 1)
+        conn.execute("UPDATE channel SET group_id = ? WHERE id = ?", (sports, alpha))
+        conn.execute("UPDATE channel SET group_id = ? WHERE id = ?", (news, beta))
+        channels.set_group_hidden(conn, pid, "Sports", True)
+
+        window = GuideWindow('script-kodimate-guide.xml', '/addon', 'Main', '1080i',
+                             conn=conn, focus_channel_id=alpha,
+                             restore_last_list=True, focus_must_show=True)
+        window.onInit()
+
+        assert window._group_id is None
+        assert window._favourites is False
+        assert window._provider_id is None
+        assert [row['name'] for row in window._channel_rows] == ['Beta']
+    finally:
+        conn.close()
