@@ -63,8 +63,8 @@ class RefreshService(object):
             "(SELECT id FROM epg_source WHERE provider_id = ?)",
             (provider_id,),
         )
-        for table in ('epg_source', 'channel_group', 'channel', 'channel_override',
-                      'channel_history'):
+        for table in ('epg_source', 'channel_group', 'group_override', 'channel',
+                      'channel_override', 'channel_history'):
             self.conn.execute(
                 "DELETE FROM {0} WHERE provider_id = ?".format(table), (provider_id,)
             )

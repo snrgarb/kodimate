@@ -11,22 +11,80 @@ _BASE_JOIN = """
     AND p.enabled = 1 AND p.deleted_at IS NULL
 """
 
+# A Channel whose Group is a Hidden Group (CONTEXT.md). One NOT EXISTS with
+# one join, so the cost stays flat for a Provider with tens of thousands of
+# Channels. Favourites is exempt (see list_channels).
+_NOT_HIDDEN_GROUP = """
+    NOT EXISTS (
+        SELECT 1 FROM channel_group g
+        JOIN group_override go
+            ON go.provider_id = g.provider_id AND go.name = g.name
+        WHERE g.id = c.group_id AND go.hidden = 1
+    )
+"""
 
-def list_groups(conn):
+
+def list_groups(conn, include_hidden=False):
+    """Groups with at least one non-Stale Channel, in Groups-list order.
+    Hidden Groups are left out unless `include_hidden` (the Manage Groups
+    screen); those rows also carry 'hidden' and 'channel_count', all in one
+    query. See CONTEXT.md "Hidden Group"."""
+    if not include_hidden:
+        rows = conn.execute(
+            """
+            SELECT g.id, g.provider_id, g.name
+            FROM channel_group g
+            JOIN provider p ON p.id = g.provider_id
+            WHERE p.enabled = 1 AND p.deleted_at IS NULL
+            AND EXISTS (
+                SELECT 1 FROM channel c
+                WHERE c.group_id = g.id AND c.stale_since IS NULL
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM group_override go
+                WHERE go.provider_id = g.provider_id AND go.name = g.name
+                AND go.hidden = 1
+            )
+            ORDER BY p.sort_order, p.id, g.sort_order, g.id
+            """
+        ).fetchall()
+        return [{'id': row[0], 'provider_id': row[1], 'name': row[2]} for row in rows]
+
     rows = conn.execute(
         """
-        SELECT g.id, g.provider_id, g.name
+        SELECT g.id, g.provider_id, g.name, COALESCE(go.hidden, 0), COUNT(c.id)
         FROM channel_group g
         JOIN provider p ON p.id = g.provider_id
+        LEFT JOIN group_override go
+            ON go.provider_id = g.provider_id AND go.name = g.name
+        LEFT JOIN channel c
+            ON c.group_id = g.id AND c.stale_since IS NULL
         WHERE p.enabled = 1 AND p.deleted_at IS NULL
-        AND EXISTS (
-            SELECT 1 FROM channel c
-            WHERE c.group_id = g.id AND c.stale_since IS NULL
-        )
+        GROUP BY g.id
+        HAVING COUNT(c.id) > 0
         ORDER BY p.sort_order, p.id, g.sort_order, g.id
         """
     ).fetchall()
-    return [{'id': row[0], 'provider_id': row[1], 'name': row[2]} for row in rows]
+    return [
+        {'id': row[0], 'provider_id': row[1], 'name': row[2],
+         'hidden': bool(row[3]), 'channel_count': row[4]}
+        for row in rows
+    ]
+
+
+def providers_with_hidden_groups(conn):
+    """Ids of Providers with at least one Hidden Group (CONTEXT.md), so a
+    Groups list can drop a Provider header with no shown Groups."""
+    rows = conn.execute(
+        """
+        SELECT DISTINCT go.provider_id
+        FROM group_override go
+        JOIN channel_group g
+            ON g.provider_id = go.provider_id AND g.name = go.name
+        WHERE go.hidden = 1
+        """
+    ).fetchall()
+    return {row[0] for row in rows}
 
 
 def _catchup_supported(row):
@@ -75,11 +133,15 @@ class _ChannelRow(dict):
 
 def list_channels(conn, group_id=None, favourites=False, show_hidden=False, provider_id=None):
     """Listable channels, each including 'epg_channel_id' (used by the
-    Guide window to look up programmes via list_programmes())."""
+    Guide window to look up programmes via list_programmes()). Channels in a
+    Hidden Group are left out unless `show_hidden`, except from Favourites
+    (CONTEXT.md "Hidden Group")."""
     where = []
     params = []
     if not show_hidden:
         where.append("COALESCE(o.hidden, 0) = 0")
+        if not favourites:
+            where.append(_NOT_HIDDEN_GROUP)
     if group_id is not None:
         where.append("c.group_id = ?")
         params.append(group_id)
@@ -164,6 +226,52 @@ def set_hidden(conn, provider_id, channel_key, hidden):
             "ON CONFLICT(provider_id, channel_key) DO UPDATE SET hidden = excluded.hidden",
             (provider_id, channel_key, 1 if hidden else 0),
         )
+
+    return db.execute_with_retry(conn, _do)
+
+
+def set_group_hidden(conn, provider_id, name, hidden):
+    """Hide or show one Group, keyed by (Provider, Group name) like a
+    channel Override, so it survives Refresh."""
+    def _do(conn):
+        conn.execute(
+            "INSERT INTO group_override (provider_id, name, hidden) VALUES (?, ?, ?) "
+            "ON CONFLICT(provider_id, name) DO UPDATE SET hidden = excluded.hidden",
+            (provider_id, name, 1 if hidden else 0),
+        )
+
+    return db.execute_with_retry(conn, _do)
+
+
+def set_all_groups_hidden(conn, hidden, provider_id=None):
+    """Show or hide every Group of every enabled, non-Deleted Provider, or
+    only `provider_id`'s Groups, in one transaction (Show all / Hide all and
+    a Provider header in the Manage Groups screen)."""
+    value = 1 if hidden else 0
+
+    def _do(conn):
+        conn.execute("BEGIN IMMEDIATE")
+        try:
+            if provider_id is None:
+                conn.execute(
+                    "INSERT INTO group_override (provider_id, name, hidden) "
+                    "SELECT g.provider_id, g.name, ? FROM channel_group g "
+                    "JOIN provider p ON p.id = g.provider_id "
+                    "WHERE p.enabled = 1 AND p.deleted_at IS NULL "
+                    "ON CONFLICT(provider_id, name) DO UPDATE SET hidden = excluded.hidden",
+                    (value,),
+                )
+            else:
+                conn.execute(
+                    "INSERT INTO group_override (provider_id, name, hidden) "
+                    "SELECT provider_id, name, ? FROM channel_group WHERE provider_id = ? "
+                    "ON CONFLICT(provider_id, name) DO UPDATE SET hidden = excluded.hidden",
+                    (value, provider_id),
+                )
+            conn.execute("COMMIT")
+        except Exception:
+            conn.execute("ROLLBACK")
+            raise
 
     return db.execute_with_retry(conn, _do)
 

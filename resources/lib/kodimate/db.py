@@ -9,7 +9,7 @@ import os
 import sqlite3
 import time
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 _MAX_RETRIES = 3
 _RETRY_SLEEP_SECONDS = 0.1
@@ -103,6 +103,15 @@ _SCHEMA_STATEMENTS = [
         favourite INTEGER NOT NULL DEFAULT 0,
         favourite_order INTEGER,
         PRIMARY KEY (provider_id, channel_key)
+    )""",
+    # Hidden Group (CONTEXT.md): an Override on a Group, keyed by (Provider,
+    # Group name) like channel_override is keyed by Channel Key, so it
+    # survives Refresh. Added in v7.
+    """CREATE TABLE IF NOT EXISTS group_override (
+        provider_id INTEGER NOT NULL,
+        name TEXT NOT NULL,
+        hidden INTEGER NOT NULL DEFAULT 0,
+        PRIMARY KEY (provider_id, name)
     )""",
     """CREATE TABLE IF NOT EXISTS programme (
         epg_source_id INTEGER NOT NULL,

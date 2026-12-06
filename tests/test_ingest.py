@@ -3,7 +3,7 @@ import os
 
 import pytest
 
-from kodimate import db, ingest, m3u
+from kodimate import channels, db, ingest, m3u
 
 _FIXTURES = os.path.join(os.path.dirname(__file__), 'fixtures')
 
@@ -265,3 +265,40 @@ def test_config_version_changed_rolls_back(tmp_path):
             expected_config_version=4,
         )
     assert conn.execute("SELECT COUNT(*) FROM channel WHERE provider_id = 1").fetchone()[0] == 0
+
+
+def test_hidden_group_survives_refresh_and_position_changes(tmp_path):
+    conn = _make_db(tmp_path)
+    try:
+        playlist = (
+            '#EXTM3U\n'
+            '#EXTINF:-1 tvg-id="a" group-title="Sports",Alpha\nhttp://example.com/a\n'
+            '#EXTINF:-1 tvg-id="b" group-title="News",Beta\nhttp://example.com/b\n'
+        )
+        ingest.refresh_m3u_provider(conn, 1, playlist, '2024-01-01T00:00:00Z')
+        channels.set_group_hidden(conn, 1, 'Sports', True)
+        assert [group['name'] for group in channels.list_groups(conn)] == ['News']
+
+        # Refreshing the same playlist keeps the Group hidden.
+        ingest.refresh_m3u_provider(conn, 1, playlist, '2024-01-02T00:00:00Z')
+        groups = channels.list_groups(conn, include_hidden=True)
+        assert [(group['name'], group['hidden']) for group in groups] == [
+            ('Sports', True), ('News', False),
+        ]
+        assert [row['channel_key'] for row in channels.list_channels(conn)] == ['b']
+
+        # A later Refresh that moves the Group's Channels keeps it hidden too.
+        moved = (
+            '#EXTM3U\n'
+            '#EXTINF:-1 tvg-id="b" group-title="News",Beta\nhttp://example.com/b\n'
+            '#EXTINF:-1 tvg-id="a" group-title="Sports",Alpha\nhttp://example.com/a\n'
+        )
+        ingest.refresh_m3u_provider(conn, 1, moved, '2024-01-03T00:00:00Z')
+        groups = channels.list_groups(conn, include_hidden=True)
+        assert [(group['name'], group['hidden']) for group in groups] == [
+            ('Sports', True), ('News', False),
+        ]
+        assert [row['channel_key'] for row in channels.list_channels(conn)] == ['b']
+        assert [row['channel_key'] for row in channels.list_channels(conn, provider_id=1)] == ['b']
+    finally:
+        conn.close()
